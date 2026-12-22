@@ -12,6 +12,15 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 
+def _strip_excel_tz(df: pd.DataFrame) -> pd.DataFrame:
+    """Remove timezone info from datetime columns so openpyxl never raises ValueError."""
+    out = df.copy()
+    for col in out.columns:
+        if isinstance(out[col].dtype, pd.DatetimeTZDtype):
+            out[col] = out[col].dt.tz_convert(None)
+    return out
+
+
 def format_excel_sheet(ws, title_header: str = None):
     """Apply styling, header colors, borders, and auto-adjust column widths."""
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
@@ -61,7 +70,8 @@ def generate_retail_master_excel(
     forecast_results_df: Optional[pd.DataFrame] = None,
     validation_metrics: Optional[Dict[str, Any]] = None,
     recommendations_df: Optional[pd.DataFrame] = None,
-    inventory_mode: str = "inventory_mode"
+    inventory_mode: str = "inventory_mode",
+    model_name: Optional[str] = None
 ) -> bytes:
     """
     Generate comprehensive retail report workbook as raw bytes for download.
@@ -105,7 +115,7 @@ def generate_retail_master_excel(
         if validation_metrics:
             if "mae" in validation_metrics and validation_metrics["mae"] is not None:
                 summary_rows.extend([
-                    ("Forecasting Validation Model", validation_metrics.get("model_name", "N/A")),
+                    ("Forecasting Validation Model", model_name or validation_metrics.get("model_name", "N/A")),
                     ("Mean Absolute Error (MAE)", f"{float(validation_metrics.get('mae', 0.0)):.3f}"),
                     ("Weighted Abs % Error (WAPE)", f"{float(validation_metrics.get('wape_pct', 0.0)):.2f}%"),
                     ("Forecast Bias", f"{float(validation_metrics.get('bias_pct', 0.0)):.2f}%")
@@ -126,7 +136,7 @@ def generate_retail_master_excel(
 
         # Tab 2: Cleaned Sales Data
         if not cleaned_sales_df.empty:
-            cleaned_sales_df.to_excel(writer, sheet_name="Cleaned Sales", index=False)
+            _strip_excel_tz(cleaned_sales_df).to_excel(writer, sheet_name="Cleaned Sales", index=False)
             format_excel_sheet(writer.sheets["Cleaned Sales"])
 
         # Tab 3: Data Quality Report
@@ -144,21 +154,22 @@ def generate_retail_master_excel(
 
         # Tab 4: Product Analytics
         if product_analytics_df is not None and not product_analytics_df.empty:
-            product_analytics_df.to_excel(writer, sheet_name="Product Analytics", index=False)
+            _strip_excel_tz(product_analytics_df).to_excel(writer, sheet_name="Product Analytics", index=False)
             format_excel_sheet(writer.sheets["Product Analytics"])
 
         # Tab 5: Forecast Results
         if forecast_results_df is not None and not forecast_results_df.empty:
-            forecast_results_df.to_excel(writer, sheet_name="Demand Forecast", index=False)
+            _strip_excel_tz(forecast_results_df).to_excel(writer, sheet_name="Demand Forecast", index=False)
             format_excel_sheet(writer.sheets["Demand Forecast"])
 
         # Tab 6: Inventory Recommendations
         if recommendations_df is not None and not recommendations_df.empty:
-            recommendations_df.to_excel(writer, sheet_name="Inventory Recommendations", index=False)
+            recs_clean = _strip_excel_tz(recommendations_df)
+            recs_clean.to_excel(writer, sheet_name="Inventory Recommendations", index=False)
             format_excel_sheet(writer.sheets["Inventory Recommendations"])
 
             # Tab 7: Critical Stock Risks
-            stock_risks = recommendations_df[recommendations_df["risk_status"].isin(["Stock Risk", "Reorder Review"])]
+            stock_risks = recs_clean[recs_clean["risk_status"].isin(["Stock Risk", "Reorder Review"])]
             if not stock_risks.empty:
                 stock_risks.to_excel(writer, sheet_name="Stock Risk Alerts", index=False)
                 format_excel_sheet(writer.sheets["Stock Risk Alerts"])

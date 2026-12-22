@@ -2,14 +2,39 @@
 Tests for FastAPI application endpoints (api/index.py) used in Vercel deployment.
 """
 
+import json
 import pytest
 from fastapi.testclient import TestClient
-from api.index import app
 
 @pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as test_client:
-        yield test_client
+def client(tmp_path_factory):
+    import src.config as cfg
+    import src.database.connection as db_conn
+    import api.index as api_mod
+
+    tmp_dir = tmp_path_factory.mktemp("api_db")
+    test_db_url = f"sqlite:///{(tmp_dir / 'test_api.db').as_posix()}"
+
+    orig_cfg_url = cfg.DATABASE_URL
+    orig_conn_url = db_conn.DATABASE_URL
+    orig_engine = db_conn._engine
+    orig_factory = db_conn._SessionFactory
+
+    cfg.DATABASE_URL = test_db_url
+    db_conn.DATABASE_URL = test_db_url
+    db_conn._engine = None
+    db_conn._SessionFactory = None
+
+    try:
+        with TestClient(api_mod.app) as test_client:
+            yield test_client
+    finally:
+        if db_conn._engine is not None:
+            db_conn._engine.dispose()
+        cfg.DATABASE_URL = orig_cfg_url
+        db_conn.DATABASE_URL = orig_conn_url
+        db_conn._engine = orig_engine
+        db_conn._SessionFactory = orig_factory
 
 def test_root_serves_html(client):
     response = client.get("/")
@@ -245,3 +270,126 @@ def test_vercel_rewrite_middleware(client):
     res_post = client.post("/api/index.py", headers={"x-matched-path": "/api/demo/seed"})
     assert res_post.status_code == 200
     assert res_post.json()["success"] is True
+
+
+def test_clear_data_stays_empty(client):
+    res_clear = client.post("/api/data/clear")
+    assert res_clear.status_code == 200
+    assert res_clear.json()["success"] is True
+
+    dash = client.get("/api/dashboard")
+    assert dash.status_code == 200
+    assert dash.json()["has_data"] is False
+
+    # Re-seed for clean subsequent tests
+    assert client.post("/api/demo/seed").status_code == 200
+
+
+def test_forecast_no_sales_product_returns_400(client):
+    client.post("/api/products/add", json={
+        "product_id": "ZERO-SALES-1",
+        "product_name": "Brand New Item",
+        "category": "Test",
+        "unit_price": 25.0
+    })
+    res = client.post("/api/forecast/run", json={
+        "product_id": "ZERO-SALES-1",
+        "horizon_days": 15,
+        "model_preference": "Best Model (Auto-select)",
+        "is_batch": False,
+        "persist": False
+    })
+    assert res.status_code == 400
+    assert "no historical sales" in res.json()["detail"].lower()
+
+
+def test_single_preview_forecast_does_not_clobber_batch(client):
+    client.post("/api/demo/seed")
+    before_recs = client.get("/api/inventory/recommendations").json()
+    assert len(before_recs["recommendations"]) == 12
+
+    prev = client.post("/api/forecast/run", json={
+        "product_id": "PROD-001",
+        "horizon_days": 15,
+        "is_batch": False,
+        "persist": False
+    })
+    assert prev.status_code == 200
+    assert prev.json()["run_id"] is None
+    assert prev.json()["persisted"] is False
+
+    opt = client.post("/api/inventory/optimize", json={
+        "mode": "Workflow B",
+        "review_period_days": 7,
+        "safety_stock_method": "variability",
+        "service_level": 0.95,
+        "buffer_percentage": 0.20,
+        "planning_period_days": 7
+    })
+    assert opt.status_code == 200
+    assert len(opt.json()["recommendations"]) == 12
+
+
+def test_workflow_b_mixed_missing_inventory_no_nan_500(client):
+    client.post("/api/demo/seed")
+    csv_content = (
+        b"Date,Product_ID,Product_Name,Category,Quantity,Unit_Price,Revenue\n"
+        b"2026-12-01,NO-INV-99,No Inv Item,Test,5,10,50\n"
+        b"2026-12-02,NO-INV-99,No Inv Item,Test,7,10,70\n"
+    )
+    mapping = {
+        "date": "Date", "product_id": "Product_ID", "product_name": "Product_Name",
+        "category": "Category", "quantity": "Quantity", "unit_price": "Unit_Price", "revenue": "Revenue"
+    }
+    up = client.post(
+        "/api/upload/process",
+        files={"file": ("noinv.csv", csv_content, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(mapping)}
+    )
+    assert up.status_code == 200
+
+    b_res = client.post("/api/forecast/run", json={"horizon_days": 15, "is_batch": True})
+    assert b_res.status_code == 200
+
+    opt = client.post("/api/inventory/optimize", json={
+        "mode": "Workflow B", "review_period_days": 7, "safety_stock_method": "variability",
+        "service_level": 0.95, "buffer_percentage": 0.20, "planning_period_days": 7
+    })
+    assert opt.status_code == 200
+    recs = opt.json()["recommendations"]
+    no_inv = [r for r in recs if r["product_id"] == "NO-INV-99"]
+    assert len(no_inv) == 1
+    assert no_inv[0]["current_stock"] is None
+    assert no_inv[0]["risk_status"] == "Insufficient Inventory Information"
+
+    get_recs = client.get("/api/inventory/recommendations")
+    assert get_recs.status_code == 200
+
+
+def test_workflow_a_optimize_and_fetch(client):
+    client.post("/api/demo/seed")
+    opt = client.post("/api/inventory/optimize", json={
+        "mode": "Workflow A", "review_period_days": 7, "safety_stock_method": "variability",
+        "service_level": 0.95, "buffer_percentage": 0.20, "planning_period_days": 15
+    })
+    assert opt.status_code == 200
+    recs = opt.json()["recommendations"]
+    assert len(recs) > 0
+    assert recs[0]["current_stock"] is None
+
+    get_recs = client.get("/api/inventory/recommendations")
+    assert get_recs.status_code == 200
+
+
+def test_inventory_upload_blank_category_defaults_to_general(client):
+    inv_csv = b"Product_ID,Product_Name,Category,Stock\nINV-BLANK,Blank Cat Item,,15\n"
+    mapping = {"product_id": "Product_ID", "product_name": "Product_Name", "category": "Category", "stock": "Stock"}
+    res = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_blank.csv", inv_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(mapping)}
+    )
+    assert res.status_code == 200
+    prods = [p for p in client.get("/api/products").json() if p["product_id"] == "INV-BLANK"]
+    assert len(prods) == 1
+    assert prods[0]["category"] == "General"

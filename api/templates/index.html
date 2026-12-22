@@ -126,7 +126,7 @@
                 <p class="text-sm text-slate-500" id="page-subtitle">Real-time demand velocity, revenue indicators, and replenishment intelligence</p>
             </div>
             <div class="flex items-center gap-3">
-                <button onclick="loadKiranaDemo()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg shadow-sm border border-slate-300 transition flex items-center gap-2">
+                <button onclick="loadKiranaDemo(this)" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg shadow-sm border border-slate-300 transition flex items-center gap-2">
                     <i class="fa-solid fa-rotate text-blue-600"></i> Seed Demo Data
                 </button>
                 <a href="/api/reports/excel" download class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm shadow-emerald-600/20 transition flex items-center gap-2">
@@ -359,7 +359,7 @@
                                 Instantly seed 12 realistic Indian retail items with 90 days of transactions, customer returns, and inventory levels.
                             </p>
                         </div>
-                        <button onclick="loadKiranaDemo()" class="mt-4 w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-600/20 transition flex items-center justify-center gap-2">
+                        <button onclick="loadKiranaDemo(this)" class="mt-4 w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-600/20 transition flex items-center justify-center gap-2">
                             <i class="fa-solid fa-bolt"></i> Load Built-in Demo Dataset
                         </button>
                     </div>
@@ -542,6 +542,7 @@
                             <option value="Exponential Smoothing">Exponential Smoothing</option>
                             <option value="Moving Average (7-day)">Moving Average (7-day)</option>
                             <option value="Seasonal Naive (7-day)">Seasonal Naive (7-day)</option>
+                            <option value="Naive Baseline">Naive Baseline</option>
                         </select>
                     </div>
                     <div class="flex gap-2">
@@ -594,6 +595,12 @@
                 </div>
             </div>
 
+            <!-- Model Data Notes Banner -->
+            <div id="fc-data-notes" class="hidden px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-800 flex items-center gap-2">
+                <i class="fa-solid fa-circle-info text-blue-600"></i>
+                <span id="fc-data-notes-text"></span>
+            </div>
+
             <!-- Interactive Plotly Forecast Chart -->
             <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                 <div class="flex items-center justify-between mb-4">
@@ -635,7 +642,7 @@
                 <h3 class="text-base font-bold text-slate-900 mb-1">Inventory Replenishment & Reorder Optimization</h3>
                 <p class="text-xs text-slate-500 mb-6">Calculates Safety Stock, Reorder Points (ROP), Order-up-to Targets (S), and supplier packaging adjustments.</p>
 
-                <div class="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+                <div class="grid grid-cols-1 md:grid-cols-6 gap-4 items-end">
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 mb-1.5">Workflow Mode:</label>
                         <select id="inv-mode-select" onchange="toggleInvWorkflowMode()" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500">
@@ -646,6 +653,13 @@
                     <div id="inv-review-container">
                         <label class="block text-xs font-semibold text-slate-700 mb-1.5">Store Review Period:</label>
                         <input type="number" id="inv-review-input" min="1" max="30" value="7" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5">
+                    </div>
+                    <div id="inv-ss-method-container">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Safety Stock Method:</label>
+                        <select id="inv-ss-method-select" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5">
+                            <option value="variability" selected>Demand Variability</option>
+                            <option value="buffer">Fixed Buffer %</option>
+                        </select>
                     </div>
                     <div id="inv-sl-container">
                         <label class="block text-xs font-semibold text-slate-700 mb-1.5">Target Service Level:</label>
@@ -767,7 +781,7 @@
                             <input type="text" id="add-prod-cat" placeholder="e.g. Groceries" class="w-full bg-white border border-slate-300 rounded-lg p-2">
                         </div>
                         <div>
-                            <label class="block font-semibold text-slate-700 mb-1">Selling Price (₹)</label>
+                            <label id="add-prod-price-label" class="block font-semibold text-slate-700 mb-1">Selling Price (₹)</label>
                             <input type="number" step="0.5" id="add-prod-price" placeholder="100.0" class="w-full bg-white border border-slate-300 rounded-lg p-2">
                         </div>
                         <div>
@@ -800,7 +814,7 @@
                                 <th class="pb-2.5">Product ID</th>
                                 <th class="pb-2.5">Product Name</th>
                                 <th class="pb-2.5">Category</th>
-                                <th class="pb-2.5 text-right">Price (₹)</th>
+                                <th id="catalog-price-header" class="pb-2.5 text-right">Price (₹)</th>
                                 <th class="pb-2.5 text-right">Lead Time (Days)</th>
                                 <th class="pb-2.5 text-right">MOQ</th>
                                 <th class="pb-2.5 text-right">Case Pack</th>
@@ -973,7 +987,7 @@
                 <p class="text-xs text-slate-500 mb-4">Reset records, re-seed realistic sample data, or wipe database storage.</p>
 
                 <div class="flex items-center gap-3">
-                    <button onclick="loadKiranaDemo()" class="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded-xl border border-blue-200 transition flex items-center gap-2">
+                    <button onclick="loadKiranaDemo(this)" class="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded-xl border border-blue-200 transition flex items-center gap-2">
                         <i class="fa-solid fa-rotate text-blue-600"></i> Reload Demo Kirana Dataset
                     </button>
                     <button onclick="clearAllData()" class="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 transition flex items-center gap-2">
@@ -993,6 +1007,33 @@
         let forecastData = {};
         let activeTrendMetric = 'revenue';
         let promoLiftValue = 0;
+        let activeDashStart = '';
+        let activeDashEnd = '';
+
+        function escapeHtml(val) {
+            if (val === null || val === undefined) return '';
+            return String(val)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function refreshSelectOptions(selectEl, items, defaultLabel) {
+            if (!selectEl) return;
+            const prevVal = selectEl.value;
+            selectEl.innerHTML = `<option value="">${escapeHtml(defaultLabel)}</option>`;
+            (items || []).forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c;
+                opt.innerText = c;
+                selectEl.appendChild(opt);
+            });
+            if (prevVal && (items || []).includes(prevVal)) {
+                selectEl.value = prevVal;
+            }
+        }
 
         document.addEventListener('DOMContentLoaded', () => {
             initApp();
@@ -1061,7 +1102,19 @@
                     document.getElementById('inv-review-input').value = shopData.default_review_period_days || 7;
                     document.getElementById('inv-sl-select').value = (shopData.default_service_level || 0.95).toFixed(2);
                     document.getElementById('inv-buffer-input').value = Math.round((shopData.default_replenishment_buffer_pct || 0.20) * 100);
+                    if (document.getElementById('inv-ss-method-select')) {
+                        document.getElementById('inv-ss-method-select').value = shopData.default_safety_stock_method || 'variability';
+                    }
                 }
+
+                // Sync dynamic currency labels across UI
+                const curSym = shopData.currency_symbol || '₹';
+                const btnMetricRev = document.getElementById('btn-metric-rev');
+                if (btnMetricRev) btnMetricRev.innerText = `Revenue (${curSym})`;
+                const addPriceLabel = document.getElementById('add-prod-price-label');
+                if (addPriceLabel) addPriceLabel.innerText = `Selling Price (${curSym})`;
+                const catPriceHeader = document.getElementById('catalog-price-header');
+                if (catPriceHeader) catPriceHeader.innerText = `Price (${curSym})`;
             } catch (err) {
                 console.error('Error fetching shop info:', err);
             }
@@ -1131,27 +1184,60 @@
             if (tabId === 'quality') fetchQualityReport();
         }
 
-        async function fetchDashboardData(startDate = '', endDate = '') {
+        async function fetchDashboardData(startDate = null, endDate = null) {
+            if (startDate !== null) activeDashStart = startDate;
+            if (endDate !== null) activeDashEnd = endDate;
             try {
                 const cat = document.getElementById('dash-category-filter')?.value || '';
                 let url = `/api/dashboard?categories=${encodeURIComponent(cat)}`;
-                if (startDate) url += `&start_date=${startDate}`;
-                if (endDate) url += `&end_date=${endDate}`;
+                if (activeDashStart) url += `&start_date=${encodeURIComponent(activeDashStart)}`;
+                if (activeDashEnd) url += `&end_date=${encodeURIComponent(activeDashEnd)}`;
 
                 const res = await fetch(url);
+                if (!res.ok) {
+                    throw new Error(`Dashboard request failed (${res.status})`);
+                }
                 const data = await res.json();
                 dashboardData = data;
 
-                if (!data.has_data) return;
+                const cur = (data.shop && data.shop.currency_symbol) || shopData.currency_symbol || '₹';
 
-                const cur = data.shop.currency_symbol || '₹';
+                if (!data.has_data) {
+                    document.getElementById('dash-total-revenue').innerText = `${cur}0.00`;
+                    document.getElementById('dash-total-units').innerText = '0';
+                    document.getElementById('dash-total-prods').innerText = '0';
+                    document.getElementById('dash-avg-daily').innerText = `${cur}0.00`;
+                    document.getElementById('dash-growth').innerText = '+0.0%';
+                    document.getElementById('dash-days').innerText = 'No sales data';
+                    document.getElementById('dash-units-runrate').innerText = 'Avg 0.0 units / day run-rate';
+                    document.getElementById('dash-active-cats').innerText = 'No departments loaded';
+                    document.getElementById('dash-date-range').innerText = 'Upload or seed data to begin';
+                    document.getElementById('stock-alert-banner').classList.add('hidden');
+                    refreshSelectOptions(document.getElementById('dash-category-filter'), [], 'All Categories');
+                    Plotly.purge('plot-revenue-trend');
+                    Plotly.purge('plot-category-donut');
+                    document.getElementById('dash-top-products-body').innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">No sales data available.</td></tr>';
+                    document.getElementById('dash-bottom-products-body').innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">No sales data available.</td></tr>';
+                    return;
+                }
+
                 document.getElementById('dash-total-revenue').innerText = `${cur}${Number(data.kpis.total_revenue).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
                 document.getElementById('dash-total-units').innerText = Number(data.kpis.total_units_sold).toLocaleString();
                 document.getElementById('dash-total-prods').innerText = data.kpis.total_products;
                 document.getElementById('dash-avg-daily').innerText = `${cur}${Number(data.kpis.avg_daily_revenue).toLocaleString(undefined, {minimumFractionDigits: 2})}`;
-                document.getElementById('dash-growth').innerText = `${data.growth_pct >= 0 ? '+' : ''}${data.growth_pct}%`;
+                const growthEl = document.getElementById('dash-growth');
+                growthEl.innerText = `${data.growth_pct >= 0 ? '+' : ''}${data.growth_pct}%`;
+                growthEl.className = data.growth_pct >= 0
+                    ? 'inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700'
+                    : 'inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700';
                 document.getElementById('dash-days').innerText = `${data.kpis.total_days} active days`;
-                document.getElementById('dash-date-range').innerText = `${data.kpis.start_date} to ${data.kpis.end_date}`;
+                const avgDailyUnits = data.kpis.total_days > 0 ? (data.kpis.total_units_sold / data.kpis.total_days) : 0;
+                document.getElementById('dash-units-runrate').innerText = `Avg ${avgDailyUnits.toFixed(1)} units / day run-rate`;
+                const activeCatCount = (data.category_breakdown || []).length;
+                document.getElementById('dash-active-cats').innerText = `Across ${activeCatCount} retail department(s)`;
+                document.getElementById('dash-date-range').innerText = data.kpis.start_date && data.kpis.end_date
+                    ? `${data.kpis.start_date} to ${data.kpis.end_date}`
+                    : 'No records in selected filter';
 
                 // Stock Alert Banner
                 if (data.alerts && (data.alerts.stock_risk > 0 || data.alerts.reorder_review > 0)) {
@@ -1161,16 +1247,8 @@
                     document.getElementById('stock-alert-banner').classList.add('hidden');
                 }
 
-                // Populate categories dropdown if not already populated
-                const catSelect = document.getElementById('dash-category-filter');
-                if (catSelect && catSelect.children.length <= 1 && data.all_categories) {
-                    data.all_categories.forEach(c => {
-                        const opt = document.createElement('option');
-                        opt.value = c;
-                        opt.innerText = c;
-                        catSelect.appendChild(opt);
-                    });
-                }
+                // Refresh categories dropdown preserving selection
+                refreshSelectOptions(document.getElementById('dash-category-filter'), data.all_categories || [], 'All Categories');
 
                 // Render Plots
                 renderDashboardPlots(data, cur);
@@ -1239,31 +1317,37 @@
         function renderProductTables(data, cur) {
             const topBody = document.getElementById('dash-top-products-body');
             topBody.innerHTML = '';
-            data.top_products.forEach(p => {
+            (data.top_products || []).forEach(p => {
                 topBody.innerHTML += `
                     <tr class="hover:bg-slate-50">
-                        <td class="py-2.5 font-bold text-slate-800">${p.product_name}</td>
-                        <td class="py-2.5 text-slate-500">${p.category}</td>
+                        <td class="py-2.5 font-bold text-slate-800">${escapeHtml(p.product_name)}</td>
+                        <td class="py-2.5 text-slate-500">${escapeHtml(p.category)}</td>
                         <td class="py-2.5 text-right font-medium">${Number(p.quantity_sold).toFixed(1)}</td>
                         <td class="py-2.5 text-right font-bold text-slate-900">${cur}${Number(p.revenue).toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
                         <td class="py-2.5 text-right text-emerald-600 font-bold">${p.share_pct}%</td>
                     </tr>
                 `;
             });
+            if (!data.top_products || data.top_products.length === 0) {
+                topBody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">No products in selected filter.</td></tr>';
+            }
 
             const botBody = document.getElementById('dash-bottom-products-body');
             botBody.innerHTML = '';
-            data.bottom_products.forEach(p => {
+            (data.bottom_products || []).forEach(p => {
                 botBody.innerHTML += `
                     <tr class="hover:bg-slate-50">
-                        <td class="py-2.5 font-bold text-slate-800">${p.product_name}</td>
-                        <td class="py-2.5 text-slate-500">${p.category}</td>
+                        <td class="py-2.5 font-bold text-slate-800">${escapeHtml(p.product_name)}</td>
+                        <td class="py-2.5 text-slate-500">${escapeHtml(p.category)}</td>
                         <td class="py-2.5 text-right font-medium">${Number(p.quantity_sold).toFixed(1)}</td>
                         <td class="py-2.5 text-right font-bold text-slate-900">${cur}${Number(p.revenue).toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
                         <td class="py-2.5 text-right text-slate-500">${p.share_pct}%</td>
                     </tr>
                 `;
             });
+            if (!data.bottom_products || data.bottom_products.length === 0) {
+                botBody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">No products in selected filter.</td></tr>';
+            }
         }
 
         function applyDatePreset(days, btn = null) {
@@ -1280,7 +1364,7 @@
             } else {
                 const maxD = new Date(dashboardData.date_bounds?.max_date || new Date());
                 const startD = new Date(maxD);
-                startD.setDate(startD.getDate() - days);
+                startD.setDate(startD.getDate() - Math.max(0, days - 1));
                 fetchDashboardData(startD.toISOString().split('T')[0], maxD.toISOString().split('T')[0]);
             }
         }
@@ -1290,24 +1374,32 @@
             try {
                 const cat = document.getElementById('analytics-cat-select')?.value || '';
                 const res = await fetch(`/api/analytics?categories=${encodeURIComponent(cat)}`);
+                if (!res.ok) throw new Error(`Analytics request failed (${res.status})`);
                 const data = await res.json();
-                if (!data.has_data || data.is_empty) return;
-
                 const cur = shopData.currency_symbol || '₹';
+
+                if (data.all_categories) {
+                    refreshSelectOptions(document.getElementById('analytics-cat-select'), data.all_categories, 'All Departments');
+                }
+
+                if (!data.has_data || data.is_empty) {
+                    document.getElementById('an-rev').innerText = `${cur}0.00`;
+                    document.getElementById('an-units').innerText = '0';
+                    document.getElementById('an-asp').innerText = `${cur}0.00`;
+                    document.getElementById('an-days').innerText = '0 Days';
+                    document.getElementById('analytics-date-span').innerText = data.has_data ? 'No records match selected department' : 'No sales data loaded';
+                    Plotly.purge('plot-pareto');
+                    Plotly.purge('plot-dow-bar');
+                    Plotly.purge('plot-heatmap');
+                    return;
+                }
+
                 document.getElementById('an-rev').innerText = `${cur}${Number(data.summary.revenue).toLocaleString(undefined, {minimumFractionDigits: 2})}`;
                 document.getElementById('an-units').innerText = Number(data.summary.units).toLocaleString();
                 document.getElementById('an-asp').innerText = `${cur}${Number(data.summary.asp).toFixed(2)}`;
                 document.getElementById('an-days').innerText = `${data.summary.active_days} Days`;
-
-                // Populate category filter if empty
-                const sel = document.getElementById('analytics-cat-select');
-                if (sel && sel.children.length <= 1 && dashboardData.all_categories) {
-                    dashboardData.all_categories.forEach(c => {
-                        const opt = document.createElement('option');
-                        opt.value = c;
-                        opt.innerText = c;
-                        sel.appendChild(opt);
-                    });
+                if (data.date_bounds?.min_date && data.date_bounds?.max_date) {
+                    document.getElementById('analytics-date-span').innerText = `${data.date_bounds.min_date} to ${data.date_bounds.max_date}`;
                 }
 
                 // Pareto Bar + Cumulative line
@@ -1362,6 +1454,7 @@
                 const res = await fetch('/api/products');
                 const prods = await res.json();
                 const sel = document.getElementById('forecast-prod-select');
+                const prevPid = sel.value;
                 sel.innerHTML = '';
                 prods.forEach(p => {
                     const opt = document.createElement('option');
@@ -1369,13 +1462,21 @@
                     opt.innerText = `${p.product_name} (${p.product_id})`;
                     sel.appendChild(opt);
                 });
-                if (prods.length > 0) runForecast(false);
+                if (prevPid && prods.some(p => p.product_id === prevPid)) {
+                    sel.value = prevPid;
+                }
+                if (prods.length > 0) {
+                    runForecast(false, true);
+                } else {
+                    Plotly.purge('plot-forecast');
+                    document.getElementById('forecast-table-body').innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">No products available. Upload or seed data first.</td></tr>';
+                }
             } catch (err) {
                 console.error('Error loading forecast options:', err);
             }
         }
 
-        async function runForecast(isBatch = false) {
+        async function runForecast(isBatch = false, silentOnEmpty = false) {
             try {
                 const pid = document.getElementById('forecast-prod-select')?.value;
                 const horizon = parseInt(document.getElementById('forecast-horizon-select')?.value || '15');
@@ -1384,15 +1485,35 @@
                 const res = await fetch('/api/forecast/run', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ product_id: pid, horizon_days: horizon, model_preference: model, is_batch: isBatch })
+                    // Single-product previews must NOT overwrite the store-wide batch forecast run.
+                    body: JSON.stringify({
+                        product_id: pid,
+                        horizon_days: horizon,
+                        model_preference: model,
+                        is_batch: isBatch,
+                        persist: isBatch
+                    })
                 });
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({ detail: res.statusText }));
-                    throw new Error(err.detail || `Server error (${res.status})`);
+                    const msg = err.detail || `Server error (${res.status})`;
+                    if (silentOnEmpty && res.status === 400) {
+                        const notesEl = document.getElementById('fc-data-notes');
+                        const notesText = document.getElementById('fc-data-notes-text');
+                        if (notesEl && notesText) {
+                            notesText.innerText = msg;
+                            notesEl.classList.remove('hidden');
+                        }
+                        Plotly.purge('plot-forecast');
+                        document.getElementById('forecast-table-body').innerHTML = `<tr><td colspan="5" class="py-4 text-center text-slate-400">${escapeHtml(msg)}</td></tr>`;
+                        return;
+                    }
+                    throw new Error(msg);
                 }
                 const data = await res.json();
                 if (isBatch) {
-                    alert(`Batch forecasting complete for ${data.total_products} products!`);
+                    alert(`Batch forecasting complete for ${data.total_products} products! You can now run Inventory Optimization.`);
+                    fetchDashboardData();
                     return;
                 }
 
@@ -1410,24 +1531,56 @@
             document.getElementById('fc-mae').innerText = data.val_metrics?.mae?.toFixed(2) || '0.00';
             document.getElementById('fc-rmse').innerText = data.val_metrics?.rmse?.toFixed(2) || '0.00';
             document.getElementById('fc-wape').innerText = `${data.val_metrics?.wape_pct?.toFixed(1) || '0.0'}%`;
-            document.getElementById('fc-bias').innerText = `${data.val_metrics?.bias_pct >= 0 ? '+' : ''}${data.val_metrics?.bias_pct?.toFixed(1) || '0.0'}%`;
+            const bias = Number(data.val_metrics?.bias_pct ?? 0);
+            document.getElementById('fc-bias').innerText = `${bias >= 0 ? '+' : ''}${bias.toFixed(1)}%`;
+            const biasLabelEl = document.getElementById('fc-bias-label');
+            if (biasLabelEl) {
+                if (bias > 5) biasLabelEl.innerText = 'Over-forecasting';
+                else if (bias < -5) biasLabelEl.innerText = 'Under-forecasting';
+                else biasLabelEl.innerText = 'Balanced';
+            }
+
+            const notesEl = document.getElementById('fc-data-notes');
+            const notesText = document.getElementById('fc-data-notes-text');
+            if (notesEl && notesText) {
+                if (data.data_notes && data.data_notes !== 'Standard validation completed without anomalies.') {
+                    notesText.innerText = data.data_notes;
+                    notesEl.classList.remove('hidden');
+                } else {
+                    notesEl.classList.add('hidden');
+                }
+            }
 
             // Plotly Chart
-            const histX = data.history.map(h => h.date_str);
-            const histY = data.history.map(h => h.quantity_sold);
+            const histX = (data.history || []).map(h => h.date_str);
+            const histY = (data.history || []).map(h => h.quantity_sold);
 
-            const mult = 1.0 + (promoLiftValue / 100.0);
+            const mult = Math.max(0.0, 1.0 + (promoLiftValue / 100.0));
             const fcX = data.forecast.map(f => f.forecast_date.split('T')[0]);
-            const fcY = data.forecast.map(f => (f.predicted_demand * mult).toFixed(2));
-            const fcUpper = data.forecast.map(f => (f.upper_bound * mult).toFixed(2));
-            const fcLower = data.forecast.map(f => (f.lower_bound * mult).toFixed(2));
+            const fcY = data.forecast.map(f => Number((f.predicted_demand * mult).toFixed(2)));
+            const fcUpper = data.forecast.map(f => Number((f.upper_bound * mult).toFixed(2)));
+            const fcLower = data.forecast.map(f => Math.max(0, Number((f.lower_bound * mult).toFixed(2))));
 
-            const traceHist = { x: histX, y: histY, type: 'scatter', mode: 'lines+markers', name: 'Actual Demand', line: { color: '#37474F' } };
-            const traceUpper = { x: fcX, y: fcUpper, type: 'scatter', mode: 'lines', line: { width: 0 }, showlegend: false, hoverinfo: 'skip' };
-            const traceLower = { x: fcX, y: fcLower, type: 'scatter', mode: 'lines', line: { width: 0 }, fill: 'tonexty', fillcolor: 'rgba(30, 136, 229, 0.15)', name: '90% Interval', hoverinfo: 'skip' };
-            const traceFc = { x: fcX, y: fcY, type: 'scatter', mode: 'lines+markers', name: 'Future Forecast', line: { color: '#1E88E5', width: 2.5 } };
+            const traces = [
+                { x: histX, y: histY, type: 'scatter', mode: 'lines+markers', name: 'Actual Demand', line: { color: '#37474F' } }
+            ];
+            if (Array.isArray(data.val_dates) && Array.isArray(data.val_predictions) && data.val_dates.length === data.val_predictions.length && data.val_dates.length > 0) {
+                traces.push({
+                    x: data.val_dates,
+                    y: data.val_predictions,
+                    type: 'scatter',
+                    mode: 'lines',
+                    name: 'Holdout Validation',
+                    line: { color: '#FB8C00', width: 2, dash: 'dash' }
+                });
+            }
+            traces.push(
+                { x: fcX, y: fcUpper, type: 'scatter', mode: 'lines', line: { width: 0 }, showlegend: false, hoverinfo: 'skip' },
+                { x: fcX, y: fcLower, type: 'scatter', mode: 'lines', line: { width: 0 }, fill: 'tonexty', fillcolor: 'rgba(30, 136, 229, 0.15)', name: '90% Interval', hoverinfo: 'skip' },
+                { x: fcX, y: fcY, type: 'scatter', mode: 'lines+markers', name: 'Future Forecast', line: { color: '#1E88E5', width: 2.5 } }
+            );
 
-            Plotly.newPlot('plot-forecast', [traceHist, traceUpper, traceLower, traceFc], {
+            Plotly.newPlot('plot-forecast', traces, {
                 margin: { l: 45, r: 20, t: 20, b: 40 },
                 template: 'plotly_white',
                 yaxis: { title: 'Units Demanded' },
@@ -1435,18 +1588,20 @@
                 legend: { orientation: 'h', y: 1.1, x: 1, xanchor: 'right' }
             }, { responsive: true, displayModeBar: false });
 
-            // Table
+            // Table (scaled consistently with promotional scenario slider)
             const tbody = document.getElementById('forecast-table-body');
             tbody.innerHTML = '';
             data.forecast.forEach(f => {
                 const simVal = (f.predicted_demand * mult).toFixed(1);
+                const simLow = Math.max(0, f.lower_bound * mult).toFixed(1);
+                const simHigh = (f.upper_bound * mult).toFixed(1);
                 tbody.innerHTML += `
                     <tr class="hover:bg-slate-50">
-                        <td class="py-2.5 font-medium">${f.forecast_date_str || f.forecast_date.split('T')[0]}</td>
+                        <td class="py-2.5 font-medium">${escapeHtml(f.forecast_date_str || f.forecast_date.split('T')[0])}</td>
                         <td class="py-2.5 text-right font-bold text-slate-800">${Number(f.predicted_demand).toFixed(1)}</td>
                         <td class="py-2.5 text-right font-black text-indigo-600">${simVal}</td>
-                        <td class="py-2.5 text-right text-slate-500">${Number(f.lower_bound).toFixed(1)}</td>
-                        <td class="py-2.5 text-right text-slate-500">${Number(f.upper_bound).toFixed(1)}</td>
+                        <td class="py-2.5 text-right text-slate-500">${simLow}</td>
+                        <td class="py-2.5 text-right text-slate-500">${simHigh}</td>
                     </tr>
                 `;
             });
@@ -1464,6 +1619,7 @@
             const isWorkflowA = mode.includes('Workflow A');
             const revContainer = document.getElementById('inv-review-container');
             const slContainer = document.getElementById('inv-sl-container');
+            const ssMethodContainer = document.getElementById('inv-ss-method-container');
             if (revContainer) {
                 revContainer.querySelector('label').innerText = isWorkflowA ? 'Planning Period (Days):' : 'Store Review Period:';
             }
@@ -1471,13 +1627,25 @@
                 slContainer.style.opacity = isWorkflowA ? '0.4' : '1.0';
                 slContainer.style.pointerEvents = isWorkflowA ? 'none' : 'auto';
             }
+            if (ssMethodContainer) {
+                ssMethodContainer.style.opacity = isWorkflowA ? '0.4' : '1.0';
+                ssMethodContainer.style.pointerEvents = isWorkflowA ? 'none' : 'auto';
+            }
         }
 
         async function fetchRecommendations() {
             try {
                 const res = await fetch('/api/inventory/recommendations');
+                if (!res.ok) throw new Error(`Failed to fetch recommendations (${res.status})`);
                 const data = await res.json();
-                if (!data.has_recommendations) return;
+                if (!data.has_recommendations) {
+                    const cur = shopData.currency_symbol || '₹';
+                    document.getElementById('po-items-count').innerText = '0 SKU(s)';
+                    document.getElementById('po-units-count').innerText = '0.0 Units';
+                    document.getElementById('po-cost-val').innerText = `${cur}0.00`;
+                    document.getElementById('recs-table-body').innerHTML = '<tr><td colspan="9" class="py-4 text-center text-slate-400">No recommendations yet. Run a forecast and click Calculate Replenishment.</td></tr>';
+                    return;
+                }
 
                 renderRecommendations(data);
             } catch (err) {
@@ -1495,6 +1663,7 @@
             try {
                 const mode = document.getElementById('inv-mode-select').value;
                 const review = parseInt(document.getElementById('inv-review-input').value || '7');
+                const ssMethod = document.getElementById('inv-ss-method-select')?.value || shopData.default_safety_stock_method || 'variability';
                 const sl = parseFloat(document.getElementById('inv-sl-select').value || '0.95');
                 const bufPct = parseFloat(document.getElementById('inv-buffer-input').value || '20') / 100.0;
 
@@ -1504,6 +1673,7 @@
                     body: JSON.stringify({
                         mode: mode,
                         review_period_days: review,
+                        safety_stock_method: ssMethod,
                         service_level: sl,
                         buffer_percentage: bufPct,
                         planning_period_days: review
@@ -1515,6 +1685,7 @@
                 }
                 const data = await res.json();
                 renderRecommendations(data);
+                fetchDashboardData();
                 if (btn && origHtml) {
                     btn.disabled = false;
                     btn.innerHTML = origHtml;
@@ -1535,26 +1706,33 @@
             document.getElementById('po-units-count').innerText = `${Number(data.po_summary.total_units).toFixed(1)} Units`;
             document.getElementById('po-cost-val').innerText = `${cur}${Number(data.po_summary.total_cost).toLocaleString(undefined, {minimumFractionDigits: 2})}`;
 
+            const badgeMap = {
+                'Stock Risk': 'bg-rose-50 text-rose-700 border-rose-200',
+                'Reorder Review': 'bg-amber-50 text-amber-700 border-amber-200',
+                'Potential Excess Stock': 'bg-purple-50 text-purple-700 border-purple-200',
+                'Insufficient Inventory Information': 'bg-slate-100 text-slate-600 border-slate-300',
+                'Adequate Stock': 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            };
+
             const tbody = document.getElementById('recs-table-body');
             tbody.innerHTML = '';
             data.recommendations.forEach(r => {
-                const isRisk = r.risk_status === 'Stock Risk';
-                const isReview = r.risk_status === 'Reorder Review';
-                const badgeColor = isRisk ? 'bg-rose-50 text-rose-700 border-rose-200' : (isReview ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200');
+                const badgeColor = badgeMap[r.risk_status] || 'bg-slate-100 text-slate-600 border-slate-200';
+                const fmtOpt = (v) => (v !== null && v !== undefined && !Number.isNaN(Number(v))) ? Number(v).toFixed(1) : '-';
 
                 tbody.innerHTML += `
-                    <tr class="hover:bg-slate-50" data-pid="${r.product_id}">
-                        <td class="py-2.5 font-bold text-slate-700">${r.product_id}</td>
-                        <td class="py-2.5 font-medium text-slate-900">${r.product_name}</td>
-                        <td class="py-2.5"><span class="inline-flex px-2 py-0.5 rounded text-[11px] font-bold border ${badgeColor}">${r.risk_status}</span></td>
-                        <td class="py-2.5 text-right font-medium">${r.current_stock !== null ? Number(r.current_stock).toFixed(1) : '-'}</td>
-                        <td class="py-2.5 text-right text-slate-500">${r.reorder_point !== null ? Number(r.reorder_point).toFixed(1) : '-'}</td>
-                        <td class="py-2.5 text-right text-slate-500">${r.safety_stock !== null ? Number(r.safety_stock).toFixed(1) : '-'}</td>
-                        <td class="py-2.5 text-right text-slate-500">${r.order_up_to_target !== null ? Number(r.order_up_to_target).toFixed(1) : '-'}</td>
+                    <tr class="hover:bg-slate-50" data-pid="${escapeHtml(r.product_id)}">
+                        <td class="py-2.5 font-bold text-slate-700">${escapeHtml(r.product_id)}</td>
+                        <td class="py-2.5 font-medium text-slate-900">${escapeHtml(r.product_name)}</td>
+                        <td class="py-2.5"><span class="inline-flex px-2 py-0.5 rounded text-[11px] font-bold border ${badgeColor}">${escapeHtml(r.risk_status)}</span></td>
+                        <td class="py-2.5 text-right font-medium">${fmtOpt(r.current_stock)}</td>
+                        <td class="py-2.5 text-right text-slate-500">${fmtOpt(r.reorder_point)}</td>
+                        <td class="py-2.5 text-right text-slate-500">${fmtOpt(r.safety_stock)}</td>
+                        <td class="py-2.5 text-right text-slate-500">${fmtOpt(r.order_up_to_target)}</td>
                         <td class="py-2.5 text-center">
-                            <input type="number" min="0" step="1" value="${Number(r.suggested_qty).toFixed(0)}" class="po-qty-input w-20 text-center text-xs font-bold bg-white border border-slate-300 rounded-lg p-1.5 focus:border-blue-500">
+                            <input type="number" min="0" step="1" value="${Number(r.suggested_qty || 0).toFixed(0)}" class="po-qty-input w-20 text-center text-xs font-bold bg-white border border-slate-300 rounded-lg p-1.5 focus:border-blue-500">
                         </td>
-                        <td class="py-2.5 text-slate-500 text-[11px] max-w-xs truncate" title="${r.explanation}">${r.explanation}</td>
+                        <td class="py-2.5 text-slate-500 text-[11px] max-w-xs truncate" title="${escapeHtml(r.explanation)}">${escapeHtml(r.explanation)}</td>
                     </tr>
                 `;
             });
@@ -1574,9 +1752,14 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ overrides: overrides })
                 });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({ detail: res.statusText }));
+                    throw new Error(err.detail || `Server error (${res.status})`);
+                }
                 const data = await res.json();
                 alert(`Saved ${data.saved} order quantity override(s) successfully!`);
                 fetchRecommendations();
+                fetchDashboardData();
             } catch (err) {
                 alert('Failed to save overrides: ' + err.message);
             }
@@ -1651,10 +1834,10 @@
                 catBody.innerHTML = '';
                 prods.forEach(p => {
                     catBody.innerHTML += `
-                        <tr class="hover:bg-slate-50" data-pid="${p.product_id}">
-                            <td class="py-2.5 font-bold text-slate-700">${p.product_id}</td>
-                            <td class="py-2.5 font-medium text-slate-900">${p.product_name}</td>
-                            <td class="py-2.5 text-slate-500">${p.category}</td>
+                        <tr class="hover:bg-slate-50" data-pid="${escapeHtml(p.product_id)}">
+                            <td class="py-2.5 font-bold text-slate-700">${escapeHtml(p.product_id)}</td>
+                            <td class="py-2.5 font-medium text-slate-900">${escapeHtml(p.product_name)}</td>
+                            <td class="py-2.5 text-slate-500">${escapeHtml(p.category)}</td>
                             <td class="py-2.5 text-right"><input type="number" step="0.5" value="${p.unit_price}" class="cat-price w-24 text-right text-xs p-1 border rounded"></td>
                             <td class="py-2.5 text-right"><input type="number" step="1" value="${p.lead_time_days}" class="cat-lead w-20 text-right text-xs p-1 border rounded"></td>
                             <td class="py-2.5 text-right"><input type="number" step="1" value="${p.minimum_order_quantity}" class="cat-moq w-20 text-right text-xs p-1 border rounded"></td>
@@ -1674,9 +1857,9 @@
                 prods.forEach(p => {
                     const s = snapMap[p.product_id] || { on_hand_qty: 0, on_order_qty: 0 };
                     stockBody.innerHTML += `
-                        <tr class="hover:bg-slate-50" data-pid="${p.product_id}">
-                            <td class="py-2.5 font-bold text-slate-800">${p.product_name} (${p.product_id})</td>
-                            <td class="py-2.5 text-slate-500">${p.category}</td>
+                        <tr class="hover:bg-slate-50" data-pid="${escapeHtml(p.product_id)}">
+                            <td class="py-2.5 font-bold text-slate-800">${escapeHtml(p.product_name)} (${escapeHtml(p.product_id)})</td>
+                            <td class="py-2.5 text-slate-500">${escapeHtml(p.category)}</td>
                             <td class="py-2.5 text-center"><input type="number" step="1" min="0" value="${s.on_hand_qty}" class="stk-onhand w-24 text-center text-xs p-1 border rounded font-bold"></td>
                             <td class="py-2.5 text-center"><input type="number" step="1" min="0" value="${s.on_order_qty}" class="stk-onorder w-24 text-center text-xs p-1 border rounded font-medium"></td>
                         </tr>
@@ -1705,6 +1888,10 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ products: updates })
                 });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({ detail: res.statusText }));
+                    throw new Error(err.detail || `Server error (${res.status})`);
+                }
                 const data = await res.json();
                 alert(`Catalog updated successfully (${data.updated} products)!`);
                 fetchProductsCatalog();
@@ -1733,6 +1920,10 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ snapshots: snaps })
                 });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({ detail: res.statusText }));
+                    throw new Error(err.detail || `Server error (${res.status})`);
+                }
                 alert(`Stock count snapshot recorded for ${snaps.length} items!`);
                 fetchDashboardData();
             } catch (err) {
@@ -1745,7 +1936,15 @@
             try {
                 const res = await fetch('/api/quality/latest');
                 const data = await res.json();
-                if (!data.has_report) return;
+                if (!data.has_report) {
+                    document.getElementById('qual-initial').innerText = '0';
+                    document.getElementById('qual-accepted').innerText = '0';
+                    document.getElementById('qual-flagged').innerText = '0';
+                    document.getElementById('qual-excluded').innerText = '0';
+                    Plotly.purge('plot-quality-pie');
+                    document.getElementById('qual-actions-list').innerHTML = '<li class="p-2 bg-slate-50 rounded-lg border border-slate-100 text-slate-400">No upload audit report available yet.</li>';
+                    return;
+                }
 
                 const q = data.quality_report;
                 document.getElementById('qual-initial').innerText = Number(q.initial_rows || 0).toLocaleString();
@@ -1767,7 +1966,7 @@
                 const list = document.getElementById('qual-actions-list');
                 list.innerHTML = '';
                 (q.cleaning_actions || []).forEach(act => {
-                    list.innerHTML += `<li class="p-2 bg-slate-50 rounded-lg border border-slate-100 flex items-center gap-2"><i class="fa-solid fa-check text-emerald-500"></i> ${act}</li>`;
+                    list.innerHTML += `<li class="p-2 bg-slate-50 rounded-lg border border-slate-100 flex items-center gap-2"><i class="fa-solid fa-check text-emerald-500"></i> ${escapeHtml(act)}</li>`;
                 });
             } catch (err) {
                 console.error('Error loading quality report:', err);
@@ -1836,8 +2035,8 @@
                             <label class="text-xs font-bold text-slate-700 capitalize">${target.replaceAll('_', ' ')}:</label>
                             ${badge}
                         </div>
-                        <select class="mapping-select w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" data-target="${target}">
-                            ${cols.map(c => `<option value="${c}" ${c === detected ? 'selected' : ''}>${c}</option>`).join('')}
+                        <select class="mapping-select w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" data-target="${escapeHtml(target)}">
+                            ${cols.map(c => `<option value="${escapeHtml(c)}" ${c === detected ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
                         </select>
                     </div>
                 `;
@@ -1873,7 +2072,7 @@
                     if (data.meta && data.meta.sheet_names && data.meta.sheet_names.length > 1) {
                         const activeSheet = sheetName || data.meta.selected_sheet || data.meta.sheet_names[0];
                         sheetSelect.innerHTML = data.meta.sheet_names.map(s => `
-                            <option value="${s}" ${s === activeSheet ? 'selected' : ''}>${s}</option>
+                            <option value="${escapeHtml(s)}" ${s === activeSheet ? 'selected' : ''}>${escapeHtml(s)}</option>
                         `).join('');
                         sheetContainer.classList.remove('hidden');
                         selectedSheet = activeSheet;
@@ -1893,13 +2092,13 @@
                     tbl.innerHTML = `
                         <thead>
                             <tr class="border-b border-slate-200 text-slate-500 font-semibold uppercase">
-                                ${headers.map(h => `<th class="p-2 whitespace-nowrap">${h}</th>`).join('')}
+                                ${headers.map(h => `<th class="p-2 whitespace-nowrap">${escapeHtml(h)}</th>`).join('')}
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100">
                             ${data.sample_rows.slice(0, 5).map(row => `
                                 <tr class="hover:bg-slate-100/60">
-                                    ${headers.map(h => `<td class="p-2 whitespace-nowrap text-slate-700">${row[h] !== null && row[h] !== undefined ? row[h] : '<span class="text-slate-400 italic">null</span>'}</td>`).join('')}
+                                    ${headers.map(h => `<td class="p-2 whitespace-nowrap text-slate-700">${row[h] !== null && row[h] !== undefined ? escapeHtml(row[h]) : '<span class="text-slate-400 italic">null</span>'}</td>`).join('')}
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -1966,7 +2165,7 @@
         // ---------------- SETTINGS & DEMO SEEDING ----------------
         async function loadKiranaDemo(btnElement = null) {
             if (!confirm('Populate the built-in Kirana Store demo dataset (12 staple products, 90 days of transactions, inventory snapshot)?')) return;
-            const btn = btnElement || event?.currentTarget;
+            const btn = btnElement || null;
             const origHtml = btn ? btn.innerHTML : null;
             if (btn) {
                 btn.disabled = true;
@@ -2017,6 +2216,10 @@
                         currency_code: document.getElementById('set-curr-code').value
                     })
                 });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({ detail: res.statusText }));
+                    throw new Error(err.detail || `Server error (${res.status})`);
+                }
                 alert('Store profile updated!');
                 initApp();
             } catch (err) {

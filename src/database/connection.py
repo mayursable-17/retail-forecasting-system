@@ -74,12 +74,15 @@ def _ensure_schema_migrations(engine) -> None:
         pass
 
 
-def init_db(engine=None) -> None:
-    """Initialize database tables and create default shop if none exists."""
+def init_db(engine=None) -> bool:
+    """Initialize database tables and create default shop if none exists.
+    Returns True if a brand-new default shop was created (fresh database).
+    """
     eng = engine or get_engine()
     Base.metadata.create_all(bind=eng)
     _ensure_schema_migrations(eng)
-    
+
+    created_default_shop = False
     # Ensure default shop exists
     with get_db_context(db_url=str(eng.url)) as session:
         shop = session.query(Shop).filter_by(shop_id=1).first()
@@ -97,3 +100,5 @@ def init_db(engine=None) -> None:
                 default_replenishment_buffer_pct=0.20
             )
             session.add(default_shop)
+            created_default_shop = True
+    return created_default_shop

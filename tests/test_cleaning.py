@@ -73,3 +73,39 @@ def test_impute_missing_quantity_and_revenue():
     assert clean_df.iloc[1]["revenue"] == 200.0
     assert report["imputed_quantities"] == 1
     assert report["imputed_revenues"] == 1
+
+
+def test_distinct_transaction_ids_not_dropped_as_duplicates():
+    df_raw = pd.DataFrame([
+        {"transaction_id": "TXN-1", "Date": "2026-10-01", "Product": "P1", "Quantity": 1, "Price": 20.0, "Revenue": 20.0},
+        {"transaction_id": "TXN-2", "Date": "2026-10-01", "Product": "P1", "Quantity": 1, "Price": 20.0, "Revenue": 20.0},
+        {"transaction_id": "TXN-2", "Date": "2026-10-01", "Product": "P1", "Quantity": 1, "Price": 20.0, "Revenue": 20.0},  # True dup
+    ])
+    mapping = {"date": "Date", "product_id": "Product", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw)
+
+    assert len(clean_df) == 2
+    assert report["duplicate_records"] == 1
+
+
+def test_clean_inventory_sanitizes_blank_category_and_clamps_values():
+    df_raw = pd.DataFrame([
+        {"Product_ID": "P1", "Product_Name": None, "Category": None, "Stock": -3, "On_Order": -2, "Lead_Time": 0, "MOQ": 0, "Pack": 0},
+    ])
+    mapping = {
+        "product_id": "Product_ID", "product_name": "Product_Name", "category": "Category",
+        "stock": "Stock", "on_order": "On_Order", "lead_time": "Lead_Time",
+        "min_order_qty": "MOQ", "case_pack": "Pack"
+    }
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_inventory_data(df_raw)
+
+    assert len(clean_df) == 1
+    assert clean_df.iloc[0]["category"] == "General"
+    assert clean_df.iloc[0]["product_name"] == "P1"
+    assert clean_df.iloc[0]["stock"] == 0.0
+    assert clean_df.iloc[0]["on_order"] == 0.0
+    assert clean_df.iloc[0]["lead_time"] == 1
+    assert clean_df.iloc[0]["min_order_qty"] == 1.0
+    assert clean_df.iloc[0]["case_pack"] == 1.0

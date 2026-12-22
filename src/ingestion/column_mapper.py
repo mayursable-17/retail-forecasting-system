@@ -53,7 +53,7 @@ def auto_detect_columns(actual_columns: List[str]) -> Dict[str, Optional[str]]:
             if orig_col in used_actual_cols:
                 continue
             for cand in normalized_candidates:
-                if (cand in norm_col or norm_col in cand) and len(cand) > 2:
+                if len(norm_col) > 2 and len(cand) > 2 and (cand in norm_col or norm_col in cand):
                     mapped[target] = orig_col
                     used_actual_cols.add(orig_col)
                     break

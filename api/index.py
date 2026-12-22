@@ -7,10 +7,13 @@ import sys
 import os
 import io
 import json
+import logging
 from pathlib import Path
 from datetime import datetime, date, timedelta, timezone
 from typing import List, Dict, Any, Optional
-from urllib.parse import unquote, parse_qs, urlencode
+from urllib.parse import unquote, parse_qs, urlencode, quote
+
+logger = logging.getLogger(__name__)
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -49,7 +52,14 @@ import numpy as np
 
 
 def _sanitize_for_json(obj):
-    """Recursively replace NaN/Infinity floats with None so json.dumps never crashes."""
+    """Recursively replace NaN/Infinity floats and numpy scalars with JSON-safe values."""
+    if isinstance(obj, np.floating):
+        val = float(obj)
+        return None if (pd.isna(val) or np.isinf(val)) else val
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.bool_):
+        return bool(obj)
     if isinstance(obj, float):
         if pd.isna(obj) or np.isinf(obj):
             return None
@@ -59,6 +69,24 @@ def _sanitize_for_json(obj):
     if isinstance(obj, list):
         return [_sanitize_for_json(v) for v in obj]
     return obj
+
+
+def _compute_po_summary(recs_df: pd.DataFrame) -> Dict[str, Any]:
+    """Safely compute PO summary handling NaN or missing unit_price/suggested_qty."""
+    if recs_df.empty:
+        return {"order_items": 0, "total_units": 0.0, "total_cost": 0.0}
+    qty_series = pd.to_numeric(recs_df["suggested_qty"], errors="coerce").fillna(0.0)
+    price_series = (
+        pd.to_numeric(recs_df["unit_price"], errors="coerce").fillna(0.0)
+        if "unit_price" in recs_df.columns
+        else pd.Series(0.0, index=recs_df.index)
+    )
+    po_mask = qty_series > 0
+    return {
+        "order_items": int(po_mask.sum()),
+        "total_units": round(float(qty_series[po_mask].sum()), 1),
+        "total_cost": round(float((qty_series[po_mask] * price_series[po_mask]).sum()), 2)
+    }
 
 
 class VercelPathRewriteMiddleware:
@@ -84,9 +112,9 @@ class VercelPathRewriteMiddleware:
                         real_path = real_path[1:]
                     if real_path and real_path not in ("/api/index.py", "/api/index"):
                         scope["path"] = real_path
-                        scope["raw_path"] = real_path.encode("latin1")
+                        scope["raw_path"] = quote(real_path, safe="/").encode("ascii")
                     del qs["__vercel_path__"]
-                    scope["query_string"] = urlencode(qs, doseq=True).encode("latin1")
+                    scope["query_string"] = urlencode(qs, doseq=True).encode("ascii")
             elif scope.get("path") in ("/api/index.py", "/api/index", "api/index.py", "api/index"):
                 headers = dict(scope.get("headers", []))
                 matched_header = (
@@ -96,14 +124,14 @@ class VercelPathRewriteMiddleware:
                     or headers.get(b"x-original-uri")
                 )
                 if matched_header:
-                    real_path = unquote(matched_header.decode("latin1", errors="replace")).split("?")[0]
+                    real_path = unquote(matched_header.decode("utf-8", errors="replace")).split("?")[0]
                     if not real_path.startswith("/"):
                         real_path = "/" + real_path
                     while real_path.startswith("//"):
                         real_path = real_path[1:]
                     if real_path and real_path not in ("/api/index.py", "/api/index"):
                         scope["path"] = real_path
-                        scope["raw_path"] = real_path.encode("latin1")
+                        scope["raw_path"] = quote(real_path, safe="/").encode("ascii")
         await self.app(scope, receive, send)
 
 
@@ -122,18 +150,16 @@ app.add_middleware(
 )
 app.add_middleware(VercelPathRewriteMiddleware)
 
-def get_repo() -> Repository:
-    init_db()
+def get_repo(auto_seed: bool = True) -> Repository:
+    created_default_shop = init_db()
     repo = Repository()
-    # Check if DB is empty; if so, seed demo data automatically for smooth first-time experience
-    shop = repo.get_shop(1)
-    if shop:
-        sales = repo.get_daily_sales_df(1)
-        if sales.empty:
-            try:
-                seed_kirana_demo(repo, 1)
-            except Exception:
-                pass
+    # Auto-seed demo data ONLY on a brand-new database (first boot / fresh Vercel /tmp).
+    # Never resurrect demo data after the user explicitly purges all records.
+    if auto_seed and created_default_shop:
+        try:
+            seed_kirana_demo(repo, 1)
+        except Exception:
+            logger.exception("Failed to auto-seed initial Kirana demo dataset")
     return repo
 
 
@@ -240,7 +266,7 @@ def seed_kirana_demo(repo: Repository, shop_id: int = 1):
             )
             repo.save_recommendations(run_id, recs)
     except Exception:
-        pass
+        logger.exception("Failed to generate initial demo forecast/recommendations")
 
 
 # ---------------- API ROUTES ----------------
@@ -377,7 +403,7 @@ def get_dashboard_data(
     min_date_str = str(sales_df["sale_date"].min().date())
     max_date_str = str(sales_df["sale_date"].max().date())
 
-    return {
+    return _sanitize_for_json({
         "has_data": True,
         "shop": shop,
         "kpis": kpis,
@@ -390,7 +416,7 @@ def get_dashboard_data(
         "day_stats": day_stats.to_dict(orient="records"),
         "top_products": top_p.to_dict(orient="records") if not top_p.empty else [],
         "bottom_products": bot_p.to_dict(orient="records") if not bot_p.empty else []
-    }
+    })
 
 
 @app.get("/api/analytics")
@@ -404,6 +430,10 @@ def get_analytics_data(
     sales_df = repo.get_daily_sales_df(1)
     if sales_df.empty:
         return {"has_data": False}
+
+    all_categories = sorted(sales_df["category"].unique().tolist())
+    min_date_str = str(sales_df["sale_date"].min().date())
+    max_date_str = str(sales_df["sale_date"].max().date())
 
     df = sales_df.copy()
     df["dt"] = pd.to_datetime(df["sale_date"]).dt.date
@@ -422,7 +452,12 @@ def get_analytics_data(
             df = df[df["product_name"].isin(prod_list)]
 
     if df.empty:
-        return {"has_data": True, "is_empty": True}
+        return {
+            "has_data": True,
+            "is_empty": True,
+            "all_categories": all_categories,
+            "date_bounds": {"min_date": min_date_str, "max_date": max_date_str}
+        }
 
     # Summary numbers
     f_rev = float(df["revenue"].sum())
@@ -482,9 +517,11 @@ def get_analytics_data(
         "values": heat_pivot.values.tolist()
     }
 
-    return {
+    return _sanitize_for_json({
         "has_data": True,
         "is_empty": False,
+        "all_categories": all_categories,
+        "date_bounds": {"min_date": min_date_str, "max_date": max_date_str},
         "summary": {
             "revenue": round(f_rev, 2),
             "units": round(f_units, 1),
@@ -495,7 +532,7 @@ def get_analytics_data(
         "monthly_agg": monthly_agg.to_dict(orient="records"),
         "dow_stats": dow_df.to_dict(orient="records"),
         "heatmap": heatmap_data
-    }
+    })
 
 
 @app.get("/api/products")
@@ -504,7 +541,7 @@ def get_products():
     prods_df = repo.get_products_df(1)
     if prods_df.empty:
         return []
-    return prods_df.to_dict(orient="records")
+    return _sanitize_for_json(prods_df.to_dict(orient="records"))
 
 
 class ProductBatchUpdate(BaseModel):
@@ -570,12 +607,12 @@ def get_inventory_snapshots():
     if snaps.empty:
         return []
     snaps["snapshot_date_str"] = pd.to_datetime(snaps["snapshot_date"]).dt.strftime("%Y-%m-%d %H:%M:%S")
-    return snaps.to_dict(orient="records")
+    return _sanitize_for_json(snaps.to_dict(orient="records"))
 
 
 @app.post("/api/demo/seed")
 def reload_demo_data():
-    repo = get_repo()
+    repo = get_repo(auto_seed=False)
     repo.clear_all_data(1)
     generate_all_samples()
     seed_kirana_demo(repo, 1)
@@ -584,7 +621,7 @@ def reload_demo_data():
 
 @app.post("/api/data/clear")
 def clear_all_data():
-    repo = get_repo()
+    repo = get_repo(auto_seed=False)
     repo.clear_all_data(1)
     return {"success": True, "message": "All database records have been purged."}
 
@@ -613,6 +650,7 @@ class ForecastRequest(BaseModel):
     horizon_days: int = 15
     model_preference: str = "Best Model (Auto-select)"
     is_batch: bool = False
+    persist: bool = True
 
 
 @app.post("/api/forecast/run")
@@ -622,7 +660,8 @@ def run_forecast(data: ForecastRequest):
     if sales_df.empty:
         raise HTTPException(status_code=400, detail="No sales records in database. Please upload or seed data first.")
 
-    trainer = DemandModelTrainer(val_days=min(14, max(4, int(data.horizon_days * 0.7))))
+    horizon = max(1, min(90, int(data.horizon_days)))
+    trainer = DemandModelTrainer(val_days=min(14, max(4, int(horizon * 0.7))))
 
     if not data.is_batch:
         pid = data.product_id
@@ -630,6 +669,11 @@ def run_forecast(data: ForecastRequest):
             pid = sales_df["product_id"].iloc[0]
 
         prod_daily = sales_df[sales_df["product_id"] == pid].sort_values(by="sale_date").reset_index(drop=True)
+        if prod_daily.empty:
+            raise HTTPException(
+                status_code=400,
+                detail=f"No historical sales records found for product '{pid}'. Upload sales data for this product before forecasting."
+            )
         pname = prod_daily["product_name"].iloc[0] if "product_name" in prod_daily else pid
 
         train_res = trainer.train_and_evaluate(
@@ -640,25 +684,28 @@ def run_forecast(data: ForecastRequest):
         forecast_df = generate_future_forecast(
             train_res,
             product_id=pid,
-            horizon_days=data.horizon_days
+            horizon_days=horizon
         )
 
-        run_id = repo.save_forecast_run(
-            shop_id=1,
-            model_name=train_res["selected_model_name"],
-            horizon_days=data.horizon_days,
-            validation_metrics=train_res["val_metrics"],
-            config={"model_preference": data.model_preference, "product_id": pid},
-            forecast_rows=forecast_df.to_dict(orient="records")
-        )
+        run_id = None
+        if data.persist:
+            run_id = repo.save_forecast_run(
+                shop_id=1,
+                model_name=train_res["selected_model_name"],
+                horizon_days=horizon,
+                validation_metrics=train_res["val_metrics"],
+                config={"model_preference": data.model_preference, "product_id": pid, "batch": False},
+                forecast_rows=forecast_df.to_dict(orient="records")
+            )
 
         # Prepare payload
         forecast_df["forecast_date_str"] = pd.to_datetime(forecast_df["forecast_date"]).dt.strftime("%A, %b %d, %Y")
         hist_recent = prod_daily.tail(60).copy()
         hist_recent["date_str"] = pd.to_datetime(hist_recent["sale_date"]).dt.strftime("%Y-%m-%d")
 
-        return {
+        return _sanitize_for_json({
             "run_id": run_id,
+            "persisted": bool(data.persist),
             "product_id": pid,
             "product_name": pname,
             "selected_model": train_res["selected_model_name"],
@@ -669,7 +716,7 @@ def run_forecast(data: ForecastRequest):
             "history": hist_recent[["date_str", "quantity_sold"]].to_dict(orient="records"),
             "val_dates": train_res.get("val_dates", []),
             "val_predictions": train_res.get("val_predictions", [])
-        }
+        })
 
     else:
         # Batch forecast
@@ -680,8 +727,10 @@ def run_forecast(data: ForecastRequest):
         for _, r in products_list.iterrows():
             pid = r["product_id"]
             p_daily = sales_df[sales_df["product_id"] == pid].sort_values(by="sale_date").reset_index(drop=True)
+            if p_daily.empty:
+                continue
             res = trainer.train_and_evaluate(p_daily, model_preference=data.model_preference)
-            f_df = generate_future_forecast(res, product_id=pid, horizon_days=data.horizon_days)
+            f_df = generate_future_forecast(res, product_id=pid, horizon_days=horizon)
             all_rows.extend(f_df.to_dict(orient="records"))
             m = res["selected_model_name"]
             batch_models[m] = batch_models.get(m, 0) + 1
@@ -689,24 +738,24 @@ def run_forecast(data: ForecastRequest):
         run_id = repo.save_forecast_run(
             shop_id=1,
             model_name=f"Batch Portfolio ({len(products_list)} Products)",
-            horizon_days=data.horizon_days,
+            horizon_days=horizon,
             validation_metrics={"models_used": batch_models},
             config={"model_preference": data.model_preference, "batch": True},
             forecast_rows=all_rows
         )
 
-        return {
+        return _sanitize_for_json({
             "run_id": run_id,
             "is_batch": True,
             "total_products": len(products_list),
             "models_used": batch_models
-        }
+        })
 
 
 @app.get("/api/forecast/latest")
-def get_latest_forecast():
+def get_latest_forecast(product_id: Optional[str] = None):
     repo = get_repo()
-    latest_run = repo.get_latest_forecast_run(1)
+    latest_run = repo.get_latest_forecast_run(1, prefer_batch=True)
     if not latest_run:
         return {"has_forecast": False}
 
@@ -714,13 +763,18 @@ def get_latest_forecast():
     if forecast_results.empty:
         return {"has_forecast": False}
 
+    if product_id:
+        forecast_results = forecast_results[forecast_results["product_id"] == product_id]
+        if forecast_results.empty:
+            return {"has_forecast": False}
+
     forecast_results["forecast_date_str"] = pd.to_datetime(forecast_results["forecast_date"]).dt.strftime("%A, %b %d, %Y")
 
-    return {
+    return _sanitize_for_json({
         "has_forecast": True,
         "run": latest_run,
         "forecast_results": forecast_results.to_dict(orient="records")
-    }
+    })
 
 
 class OptimizationRequest(BaseModel):
@@ -735,8 +789,7 @@ class OptimizationRequest(BaseModel):
 @app.post("/api/inventory/optimize")
 def run_optimization(data: OptimizationRequest):
     repo = get_repo()
-    shop = repo.get_shop(1) or {}
-    latest_run = repo.get_latest_forecast_run(1)
+    latest_run = repo.get_latest_forecast_run(1, prefer_batch=True)
     if not latest_run:
         raise HTTPException(status_code=400, detail="No demand forecast found. Please run a forecast before optimizing inventory.")
 
@@ -770,32 +823,24 @@ def run_optimization(data: OptimizationRequest):
     repo.save_recommendations(latest_run["run_id"], recs)
     saved_recs_df = repo.get_recommendations_df(latest_run["run_id"])
 
-    # Calculate summary
-    po_items = saved_recs_df[saved_recs_df["suggested_qty"] > 0]
-    total_po_units = float(po_items["suggested_qty"].sum())
-    total_po_cost = float((po_items["suggested_qty"] * po_items.get("unit_price", 0.0)).sum())
+    po_summary = _compute_po_summary(saved_recs_df)
+    counts = saved_recs_df["risk_status"].value_counts().to_dict() if not saved_recs_df.empty else {}
 
-    counts = saved_recs_df["risk_status"].value_counts().to_dict()
-
-    return {
+    return _sanitize_for_json({
         "success": True,
         "run_id": latest_run["run_id"],
         "mode": "Workflow B" if is_mode_b else "Workflow A",
         "total_items": len(saved_recs_df),
         "status_counts": counts,
-        "po_summary": {
-            "order_items": len(po_items),
-            "total_units": round(total_po_units, 1),
-            "total_cost": round(total_po_cost, 2)
-        },
+        "po_summary": po_summary,
         "recommendations": saved_recs_df.to_dict(orient="records")
-    }
+    })
 
 
 @app.get("/api/inventory/recommendations")
 def get_recommendations():
     repo = get_repo()
-    latest_run = repo.get_latest_forecast_run(1)
+    latest_run = repo.get_latest_forecast_run(1, prefer_batch=True)
     if not latest_run:
         return {"has_recommendations": False}
 
@@ -804,21 +849,15 @@ def get_recommendations():
         return {"has_recommendations": False}
 
     counts = recs_df["risk_status"].value_counts().to_dict()
-    po_items = recs_df[recs_df["suggested_qty"] > 0]
-    total_po_units = float(po_items["suggested_qty"].sum())
-    total_po_cost = float((po_items["suggested_qty"] * po_items.get("unit_price", 0.0)).sum())
+    po_summary = _compute_po_summary(recs_df)
 
-    return {
+    return _sanitize_for_json({
         "has_recommendations": True,
         "run_id": latest_run["run_id"],
         "status_counts": counts,
-        "po_summary": {
-            "order_items": len(po_items),
-            "total_units": round(total_po_units, 1),
-            "total_cost": round(total_po_cost, 2)
-        },
+        "po_summary": po_summary,
         "recommendations": recs_df.to_dict(orient="records")
-    }
+    })
 
 
 class OverridesUpdate(BaseModel):
@@ -828,7 +867,7 @@ class OverridesUpdate(BaseModel):
 @app.post("/api/inventory/overrides")
 def update_recommendations_overrides(data: OverridesUpdate):
     repo = get_repo()
-    latest_run = repo.get_latest_forecast_run(1)
+    latest_run = repo.get_latest_forecast_run(1, prefer_batch=True)
     if not latest_run:
         raise HTTPException(status_code=400, detail="No active forecast run.")
     count = repo.update_recommendations_overrides(latest_run["run_id"], data.overrides)
@@ -866,7 +905,7 @@ async def process_upload(
     mapping_json: str = Form(...),
     sheet_name: Optional[str] = Form(None)
 ):
-    repo = get_repo()
+    repo = get_repo(auto_seed=False)
     shop = repo.get_shop(1) or {}
     contents = await file.read()
 
@@ -931,12 +970,14 @@ async def process_upload(
             prods_to_upsert = []
             snapshots = []
             for _, row in cleaned_inv.iterrows():
-                pid = str(row["product_id"])
-                pname = str(row.get("product_name", pid))
-                cat = str(row.get("category", "General"))
-                lead = int(row.get("lead_time", 7))
-                moq = float(row.get("min_order_qty", 1.0))
-                pack = float(row.get("case_pack", 1.0))
+                pid = str(row["product_id"]).strip()
+                raw_pname = row.get("product_name")
+                pname = pid if (raw_pname is None or pd.isna(raw_pname) or str(raw_pname).strip().lower() in ("", "nan", "none", "null")) else str(raw_pname).strip()
+                raw_cat = row.get("category")
+                cat = "General" if (raw_cat is None or pd.isna(raw_cat) or str(raw_cat).strip().lower() in ("", "nan", "none", "null")) else str(raw_cat).strip()
+                lead = max(1, int(row.get("lead_time", 7)))
+                moq = max(1.0, float(row.get("min_order_qty", 1.0)))
+                pack = max(1.0, float(row.get("case_pack", 1.0)))
 
                 prods_to_upsert.append({
                     "product_id": pid,
@@ -987,7 +1028,7 @@ def download_excel_report():
 
     kpis = compute_overview_kpis(sales_df)
     products_df = repo.get_products_df(1)
-    latest_run = repo.get_latest_forecast_run(1)
+    latest_run = repo.get_latest_forecast_run(1, prefer_batch=True)
     forecast_df = repo.get_forecast_results_df(latest_run["run_id"]) if latest_run else pd.DataFrame()
     recs_df = repo.get_recommendations_df(latest_run["run_id"]) if latest_run else pd.DataFrame()
     latest_upload = repo.get_latest_upload(1)
@@ -1005,14 +1046,16 @@ def download_excel_report():
         forecast_results_df=forecast_df,
         validation_metrics=val_metrics,
         recommendations_df=recs_df,
-        inventory_mode=inv_mode
+        inventory_mode=inv_mode,
+        model_name=latest_run.get("model_name") if latest_run else None
     )
 
-    filename = f"{shop.get('shop_name', 'Retail').replace(' ', '_')}_Full_Report.xlsx"
+    safe_name = "".join(ch if (ch.isalnum() or ch in ("_", "-")) else "_" for ch in shop.get("shop_name", "Retail"))
+    filename = f"{safe_name}_Full_Report.xlsx"
     return Response(
         content=excel_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
 
@@ -1026,20 +1069,25 @@ def download_csv_report(report_type: str):
         df = repo.get_products_df(1)
         filename = "products_catalog.csv"
     elif report_type == "forecast":
-        latest = repo.get_latest_forecast_run(1)
+        latest = repo.get_latest_forecast_run(1, prefer_batch=True)
         df = repo.get_forecast_results_df(latest["run_id"]) if latest else pd.DataFrame()
         filename = "demand_forecast.csv"
     elif report_type == "recommendations":
-        latest = repo.get_latest_forecast_run(1)
+        latest = repo.get_latest_forecast_run(1, prefer_batch=True)
         df = repo.get_recommendations_df(latest["run_id"]) if latest else pd.DataFrame()
         filename = "inventory_recommendations.csv"
     elif report_type == "purchase_order":
-        latest = repo.get_latest_forecast_run(1)
+        latest = repo.get_latest_forecast_run(1, prefer_batch=True)
         if latest:
             recs = repo.get_recommendations_df(latest["run_id"])
-            df = recs[recs["suggested_qty"] > 0].copy()
-            if not df.empty:
-                df["total_cost"] = (df["suggested_qty"] * df["unit_price"]).round(2)
+            if not recs.empty:
+                qty_s = pd.to_numeric(recs["suggested_qty"], errors="coerce").fillna(0.0)
+                price_s = pd.to_numeric(recs["unit_price"], errors="coerce").fillna(0.0)
+                df = recs[qty_s > 0].copy()
+                if not df.empty:
+                    df["total_cost"] = (qty_s[qty_s > 0] * price_s[qty_s > 0]).round(2)
+            else:
+                df = pd.DataFrame()
         else:
             df = pd.DataFrame()
         filename = "confirmed_purchase_order.csv"
@@ -1053,7 +1101,7 @@ def download_csv_report(report_type: str):
     return Response(
         content=csv_bytes,
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
 
@@ -1084,13 +1132,6 @@ def get_index_html() -> str:
 @app.get("/api/index", response_class=HTMLResponse)
 @app.get("/api/index.py", response_class=HTMLResponse)
 def serve_root(request: Request):
-    if request and ("debug" in request.query_params or request.headers.get("x-debug")):
-        return JSONResponse({
-            "path": request.url.path,
-            "scope_path": request.scope.get("path"),
-            "headers": dict(request.headers),
-            "query_params": dict(request.query_params)
-        })
     return HTMLResponse(content=get_index_html())
 
 

@@ -75,3 +75,12 @@ def test_validate_mapping_missing_required():
     assert is_valid is False
     assert any("Date" in e for e in errors)
     assert any("product identifier" in e for e in errors)
+
+
+def test_column_auto_detection_ignores_short_ambiguous_headers():
+    cols = ["ID", "No", "Sale Date", "Product Code", "Qty", "Amount"]
+    mapped = auto_detect_columns(cols)
+    assert mapped["date"] == "Sale Date"
+    assert mapped["product_id"] == "Product Code"
+    assert mapped["quantity"] == "Qty"
+    assert mapped["revenue"] == "Amount"

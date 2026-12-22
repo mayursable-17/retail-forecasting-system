@@ -52,20 +52,42 @@ class DataCleaner:
         flagged_count = 0
         excluded_count = 0
 
-        # Rename mapped columns to standardized names
+        # Rename mapped columns to standardized names without creating duplicate column names
         standard_cols_map = {}
         for std_key, orig_col in self.mapping.items():
             if orig_col and orig_col in df.columns:
+                if std_key in df.columns and orig_col != std_key:
+                    df = df.drop(columns=[std_key])
                 standard_cols_map[orig_col] = std_key
-        
+
         # Keep track of unmapped original columns
         df = df.rename(columns=standard_cols_map)
+
+        # Detect optional transaction identifier column so distinct customer transactions
+        # with identical (date, product_id, quantity, revenue) are NOT falsely dropped.
+        txn_id_col = None
+        std_keys_set = set(standard_cols_map.values())
+        for c in df.columns:
+            if c in std_keys_set:
+                continue
+            norm_c = str(c).lower().strip().replace(" ", "_").replace("-", "_")
+            if norm_c in ("transaction_id", "txn_id", "invoice_id", "invoice_no", "order_id", "bill_no", "bill_id", "receipt_id", "receipt_no"):
+                txn_id_col = c
+                break
 
         # 1. Date Validation & Parsing
         if "date" in df.columns:
             df["date"] = df["date"].replace(r"^\s*$", np.nan, regex=True)
             missing_dates = int(df["date"].isnull().sum())
             parsed_dates = pd.to_datetime(df["date"], errors="coerce")
+            # Fallback to mixed format parsing if non-empty values failed uniform inference
+            failed_mask = parsed_dates.isnull() & df["date"].notnull()
+            if failed_mask.any():
+                try:
+                    parsed_mixed = pd.to_datetime(df.loc[failed_mask, "date"], errors="coerce", format="mixed")
+                    parsed_dates.loc[failed_mask] = parsed_mixed
+                except (TypeError, ValueError):
+                    pass
             invalid_dates = int(parsed_dates.isnull().sum() - missing_dates)
             if invalid_dates > 0 or missing_dates > 0:
                 self.actions_taken.append(
@@ -151,10 +173,13 @@ class DataCleaner:
             self.actions_taken.append(f"Imputed {price_imputed} unit prices from revenue / quantity.")
 
         # 4. Check for duplicates
-        duplicate_records = int(df.duplicated(subset=["date", "product_id", "quantity", "revenue"]).sum())
+        dup_subset = ["date", "product_id", "quantity", "revenue"]
+        if txn_id_col and txn_id_col in df.columns:
+            dup_subset = [txn_id_col] + dup_subset
+        duplicate_records = int(df.duplicated(subset=dup_subset).sum())
         if duplicate_records > 0:
             self.actions_taken.append(f"Identified {duplicate_records} exact duplicate transaction rows (kept first occurrence).")
-            df = df.drop_duplicates(subset=["date", "product_id", "quantity", "revenue"], keep="first")
+            df = df.drop_duplicates(subset=dup_subset, keep="first")
 
         # 5. Check negative values
         neg_qty_mask = df["quantity"] < 0
@@ -230,6 +255,8 @@ class DataCleaner:
         standard_cols_map = {}
         for std_key, orig_col in self.mapping.items():
             if orig_col and orig_col in df.columns:
+                if std_key in df.columns and orig_col != std_key:
+                    df = df.drop(columns=[std_key])
                 standard_cols_map[orig_col] = std_key
         df = df.rename(columns=standard_cols_map)
 
@@ -239,7 +266,14 @@ class DataCleaner:
             df["product_name"] = df["product_id"]
 
         df["product_id"] = df["product_id"].astype(str).str.strip()
-        df["product_name"] = df["product_name"].astype(str).str.strip()
+        df["product_name"] = df["product_name"].fillna(df["product_id"]).astype(str).str.strip()
+        df.loc[df["product_name"].isin(["nan", "None", "", "null", "N/A"]), "product_name"] = df["product_id"]
+
+        if "category" not in df.columns:
+            df["category"] = "General"
+        else:
+            df["category"] = df["category"].fillna("General").astype(str).str.strip()
+            df.loc[df["category"].isin(["nan", "None", "", "null", "N/A"]), "category"] = "General"
 
         # Numerics
         if "stock" in df.columns:
@@ -248,22 +282,22 @@ class DataCleaner:
             df["stock"] = 0.0
 
         if "on_order" in df.columns:
-            df["on_order"] = pd.to_numeric(df["on_order"], errors="coerce").fillna(0.0)
+            df["on_order"] = pd.to_numeric(df["on_order"], errors="coerce").fillna(0.0).clip(lower=0.0)
         else:
             df["on_order"] = 0.0
 
         if "lead_time" in df.columns:
-            df["lead_time"] = pd.to_numeric(df["lead_time"], errors="coerce").fillna(7).astype(int)
+            df["lead_time"] = pd.to_numeric(df["lead_time"], errors="coerce").fillna(7).clip(lower=1).astype(int)
         else:
             df["lead_time"] = 7
 
         if "min_order_qty" in df.columns:
-            df["min_order_qty"] = pd.to_numeric(df["min_order_qty"], errors="coerce").fillna(1.0)
+            df["min_order_qty"] = pd.to_numeric(df["min_order_qty"], errors="coerce").fillna(1.0).clip(lower=1.0)
         else:
             df["min_order_qty"] = 1.0
 
         if "case_pack" in df.columns:
-            df["case_pack"] = pd.to_numeric(df["case_pack"], errors="coerce").fillna(1.0)
+            df["case_pack"] = pd.to_numeric(df["case_pack"], errors="coerce").fillna(1.0).clip(lower=1.0)
         else:
             df["case_pack"] = 1.0
 

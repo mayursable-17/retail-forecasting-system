@@ -204,7 +204,12 @@ class Repository:
     def get_latest_upload(self, shop_id: int = 1) -> Optional[Dict[str, Any]]:
         """Retrieve the most recent upload record including quality summary."""
         with get_db_context(self.db_url) as session:
-            u = session.query(Upload).filter(Upload.shop_id == shop_id).order_by(desc(Upload.uploaded_at)).first()
+            u = (
+                session.query(Upload)
+                .filter(Upload.shop_id == shop_id)
+                .order_by(desc(Upload.uploaded_at), desc(Upload.upload_id))
+                .first()
+            )
             if not u:
                 return None
             return {
@@ -325,11 +330,11 @@ class Repository:
                 session.add(snap)
 
     def get_latest_inventory_snapshots(self, shop_id: int = 1) -> pd.DataFrame:
-        """Fetch latest snapshot per product."""
+        """Fetch latest snapshot per product (tie-broken by snapshot_id)."""
         with get_db_context(self.db_url) as session:
             subquery = session.query(
                 InventorySnapshot.product_id,
-                func.max(InventorySnapshot.snapshot_date).label("max_date")
+                func.max(InventorySnapshot.snapshot_id).label("max_id")
             ).filter(InventorySnapshot.shop_id == shop_id).group_by(InventorySnapshot.product_id).subquery()
 
             q = session.query(
@@ -345,8 +350,7 @@ class Repository:
                 InventorySnapshot.snapshot_date
             ).join(
                 subquery,
-                (InventorySnapshot.product_id == subquery.c.product_id) &
-                (InventorySnapshot.snapshot_date == subquery.c.max_date)
+                InventorySnapshot.snapshot_id == subquery.c.max_id
             ).join(
                 Product,
                 (InventorySnapshot.product_id == Product.product_id) &
@@ -404,9 +408,22 @@ class Repository:
 
             return run.run_id
 
-    def get_latest_forecast_run(self, shop_id: int = 1) -> Optional[Dict[str, Any]]:
+    def get_latest_forecast_run(self, shop_id: int = 1, prefer_batch: bool = False) -> Optional[Dict[str, Any]]:
         with get_db_context(self.db_url) as session:
-            run = session.query(ForecastRun).filter(ForecastRun.shop_id == shop_id).order_by(desc(ForecastRun.created_at)).first()
+            q = (
+                session.query(ForecastRun)
+                .filter(ForecastRun.shop_id == shop_id)
+                .order_by(desc(ForecastRun.created_at), desc(ForecastRun.run_id))
+            )
+            run = None
+            if prefer_batch:
+                for candidate in q.all():
+                    cfg = candidate.configuration or {}
+                    if isinstance(cfg, dict) and cfg.get("batch"):
+                        run = candidate
+                        break
+            if not run:
+                run = q.first()
             if not run:
                 return None
             return {
@@ -536,7 +553,7 @@ class Repository:
 
     def get_stock_alerts_summary(self, shop_id: int = 1) -> Dict[str, Any]:
         """Get summary of inventory risks and products needing immediate replenishment."""
-        latest_run = self.get_latest_forecast_run(shop_id=shop_id)
+        latest_run = self.get_latest_forecast_run(shop_id=shop_id, prefer_batch=True)
         if not latest_run:
             return {"has_forecast": False, "stock_risk": 0, "reorder_review": 0, "adequate": 0, "total_items": 0}
 
@@ -560,10 +577,14 @@ class Repository:
 
     def clear_all_data(self, shop_id: int = 1):
         with get_db_context(self.db_url) as session:
-            session.query(ReorderRecommendation).delete()
-            session.query(ForecastResult).delete()
-            session.query(ForecastRun).filter(ForecastRun.shop_id == shop_id).delete()
-            session.query(InventorySnapshot).filter(InventorySnapshot.shop_id == shop_id).delete()
-            session.query(SaleDaily).filter(SaleDaily.shop_id == shop_id).delete()
-            session.query(Upload).filter(Upload.shop_id == shop_id).delete()
-            session.query(Product).filter(Product.shop_id == shop_id).delete()
+            run_ids = [
+                r[0] for r in session.query(ForecastRun.run_id).filter(ForecastRun.shop_id == shop_id).all()
+            ]
+            if run_ids:
+                session.query(ReorderRecommendation).filter(ReorderRecommendation.run_id.in_(run_ids)).delete(synchronize_session=False)
+                session.query(ForecastResult).filter(ForecastResult.run_id.in_(run_ids)).delete(synchronize_session=False)
+            session.query(ForecastRun).filter(ForecastRun.shop_id == shop_id).delete(synchronize_session=False)
+            session.query(InventorySnapshot).filter(InventorySnapshot.shop_id == shop_id).delete(synchronize_session=False)
+            session.query(SaleDaily).filter(SaleDaily.shop_id == shop_id).delete(synchronize_session=False)
+            session.query(Upload).filter(Upload.shop_id == shop_id).delete(synchronize_session=False)
+            session.query(Product).filter(Product.shop_id == shop_id).delete(synchronize_session=False)
