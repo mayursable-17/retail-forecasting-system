@@ -19,32 +19,6 @@ Access the live deployed application directly at **[https://retail-forecasting-s
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/mayursable-17/retail-forecasting-system)
 
-### How to Deploy Your Own Live Instance on Vercel:
-
-1. **Option A: 1-Click Button (Fastest)**
-   - Click the **Deploy with Vercel** button above.
-   - Connect your GitHub account and select your repository: `mayursable-17/retail-forecasting-system`.
-   - Vercel automatically detects `vercel.json` and builds the `@vercel/python` serverless deployment.
-   - Your live public URL (e.g. `https://retail-forecasting-system.vercel.app`) is generated in under 60 seconds!
-
-2. **Option B: Vercel Dashboard Import**
-   - Log into [vercel.com](https://vercel.com).
-   - Click **Add New...** -> **Project**.
-   - Select `mayursable-17/retail-forecasting-system` from your GitHub repos.
-   - Leave default settings unchanged (`vercel.json` handles routing and runtime).
-   - Click **Deploy**.
-
-3. **Option C: Vercel CLI**
-   ```bash
-   npm i -g vercel
-   vercel
-   ```
-
-> [!NOTE]
-> The backend automatically detects the Vercel serverless environment (`VERCEL=1`) and routes ephemeral database writes to `/tmp/db/retail_inventory.db` to adhere to Vercel's read-only serverless filesystem. For permanent database persistence across cold starts, simply set `DATABASE_URL=postgresql://user:pass@host:5432/db` (e.g. Neon, Supabase, or AWS RDS) in your Vercel Project Environment Variables.
-
----
-
 ## 1. Project Abstract
 
 Small and medium-sized retail enterprises (such as neighbourhood kirana stores, apparel boutiques, stationery vendors, and general merchants) operate under thin margins and unpredictable consumer demand patterns. Inefficient inventory management leads to two critical problems: stockouts that forfeit sales and damage customer loyalty, and overstocking that ties up operating capital in depreciating or perishable goods.
