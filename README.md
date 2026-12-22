@@ -13,12 +13,6 @@
 
 ---
 
-## 🌐 Live Application & 1-Click Vercel Deployment
-
-Access the live deployed application directly at **[https://retail-forecasting-system.vercel.app/](https://retail-forecasting-system.vercel.app/)**, or deploy your own copy on Vercel with a single click:
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/mayursable-17/retail-forecasting-system)
-
 ## 1. Project Abstract
 
 Small and medium-sized retail enterprises (such as neighbourhood kirana stores, apparel boutiques, stationery vendors, and general merchants) operate under thin margins and unpredictable consumer demand patterns. Inefficient inventory management leads to two critical problems: stockouts that forfeit sales and damage customer loyalty, and overstocking that ties up operating capital in depreciating or perishable goods.
