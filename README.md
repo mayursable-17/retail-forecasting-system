@@ -1,18 +1,21 @@
 # Retail Sales Forecasting & Inventory Optimization System Using Machine Learning
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-retail--forecasting--system.vercel.app-000000?logo=vercel&logoColor=white)](https://retail-forecasting-system.vercel.app/)
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/mayursable-17/retail-forecasting-system)
-[![Deployed on Vercel](https://img.shields.io/badge/Deployed%20on-Vercel-black.svg?logo=vercel&logoColor=white)](https://vercel.com)
+[![Deployed on Vercel](https://img.shields.io/badge/Deployed%20on-Vercel-black.svg?logo=vercel&logoColor=white)](https://retail-forecasting-system.vercel.app/)
 [![Framework](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Python Version](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
 [![Database](https://img.shields.io/badge/Database-SQLite%20%2F%20SQLAlchemy-003B57.svg)](https://www.sqlalchemy.org/)
 [![Machine Learning](https://img.shields.io/badge/ML-XGBoost%20%7C%20Scikit--Learn-F7931E.svg)](https://xgboost.readthedocs.io/)
-[![Tests](https://img.shields.io/badge/Tests-42%20Passed%20%28100%25%29-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-60%20Passed%20%28100%25%29-brightgreen.svg)](tests/)
+
+> **Live App:** [https://retail-forecasting-system.vercel.app/](https://retail-forecasting-system.vercel.app/)
 
 ---
 
 ## 🌐 Live Application & 1-Click Vercel Deployment
 
-Deploy and run this project live on Vercel with a single click:
+Access the live deployed application directly at **[https://retail-forecasting-system.vercel.app/](https://retail-forecasting-system.vercel.app/)**, or deploy your own copy on Vercel with a single click:
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/mayursable-17/retail-forecasting-system)
 
