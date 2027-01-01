@@ -43,14 +43,16 @@ def generate_future_forecast(
     future_dates = [last_date + timedelta(days=i) for i in range(1, horizon_days + 1)]
 
     # Calculate residual standard deviation from validation set for uncertainty bounds
-    val_actuals = np.array(model_result.get("val_actuals", []))
-    val_preds = np.array(model_result.get("val_predictions", []))
-    if len(val_actuals) > 1 and len(val_preds) > 1:
-        residual_std = float(np.std(val_actuals - val_preds))
-        if residual_std == 0:
-            residual_std = float(np.std(feat_df["quantity_sold"])) if len(feat_df) > 1 else 1.0
+    val_actuals = np.array(model_result.get("val_actuals", []), dtype=float)
+    val_preds = np.array(model_result.get("val_predictions", []), dtype=float)
+    if len(val_actuals) > 1 and len(val_preds) > 1 and len(val_actuals) == len(val_preds):
+        residual_std = float(np.nanstd(val_actuals - val_preds))
+        if not np.isfinite(residual_std) or residual_std == 0:
+            residual_std = float(np.nanstd(feat_df["quantity_sold"])) if len(feat_df) > 1 else 1.0
     else:
-        residual_std = float(np.std(feat_df["quantity_sold"])) if len(feat_df) > 1 else 1.0
+        residual_std = float(np.nanstd(feat_df["quantity_sold"])) if len(feat_df) > 1 else 1.0
+    if not np.isfinite(residual_std):
+        residual_std = 1.0
 
     predictions = []
 
@@ -102,6 +104,8 @@ def generate_future_forecast(
 
             feat_vec = np.array([[row_feats[c] for c in FEATURE_COLUMNS]])
             next_pred = float(model_obj.predict(feat_vec)[0])
+            if not np.isfinite(next_pred):
+                next_pred = float(roll_7) if np.isfinite(roll_7) else 0.0
             next_pred = max(0.0, next_pred)
             predictions.append(next_pred)
 

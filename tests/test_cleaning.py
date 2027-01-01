@@ -109,3 +109,26 @@ def test_clean_inventory_sanitizes_blank_category_and_clamps_values():
     assert clean_df.iloc[0]["lead_time"] == 1
     assert clean_df.iloc[0]["min_order_qty"] == 1.0
     assert clean_df.iloc[0]["case_pack"] == 1.0
+
+
+def test_clean_sales_blank_product_name_falls_back_to_id():
+    df_raw = pd.DataFrame([
+        {"Date": "2026-10-01", "Product_ID": "SKU-7", "Product_Name": None, "Quantity": 3, "Price": 10.0, "Revenue": 30.0},
+        {"Date": "2026-10-02", "Product_ID": "SKU-8", "Product_Name": "   ", "Quantity": 2, "Price": 15.0, "Revenue": 30.0},
+    ])
+    mapping = {"date": "Date", "product_id": "Product_ID", "product_name": "Product_Name", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, _ = cleaner.clean_sales_data(df_raw)
+    assert list(clean_df["product_name"]) == ["SKU-7", "SKU-8"]
+
+
+def test_clean_sales_rejects_infinite_values():
+    df_raw = pd.DataFrame([
+        {"Date": "2026-10-01", "Product_ID": "P1", "Quantity": 5, "Price": 10.0, "Revenue": 50.0},
+        {"Date": "2026-10-02", "Product_ID": "P1", "Quantity": np.inf, "Price": 10.0, "Revenue": 50.0},
+    ])
+    mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw)
+    assert len(clean_df) == 1
+    assert report["excluded_rows"] == 1

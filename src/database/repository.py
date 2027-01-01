@@ -31,11 +31,11 @@ class Repository:
                 "shop_type": shop.shop_type,
                 "currency_symbol": shop.currency_symbol,
                 "currency_code": shop.currency_code,
-                "default_lead_time_days": getattr(shop, "default_lead_time_days", 7) or 7,
-                "default_review_period_days": getattr(shop, "default_review_period_days", 7) or 7,
-                "default_service_level": getattr(shop, "default_service_level", 0.95) or 0.95,
-                "default_safety_stock_method": getattr(shop, "default_safety_stock_method", "variability") or "variability",
-                "default_replenishment_buffer_pct": getattr(shop, "default_replenishment_buffer_pct", 0.20) or 0.20,
+                "default_lead_time_days": shop.default_lead_time_days if getattr(shop, "default_lead_time_days", None) is not None else 7,
+                "default_review_period_days": shop.default_review_period_days if getattr(shop, "default_review_period_days", None) is not None else 7,
+                "default_service_level": shop.default_service_level if getattr(shop, "default_service_level", None) is not None else 0.95,
+                "default_safety_stock_method": shop.default_safety_stock_method if getattr(shop, "default_safety_stock_method", None) else "variability",
+                "default_replenishment_buffer_pct": shop.default_replenishment_buffer_pct if getattr(shop, "default_replenishment_buffer_pct", None) is not None else 0.20,
                 "created_at": shop.created_at
             }
 
@@ -116,35 +116,58 @@ class Repository:
                     existing_map[pid] = new_prod
 
     def batch_update_products(self, shop_id: int, products_list: List[Dict[str, Any]]) -> int:
-        """Batch update catalog products from editable data grid."""
+        """Batch update catalog products from editable data grid and sync latest snapshot lead times."""
         if not products_list:
             return 0
         updated = 0
         with get_db_context(self.db_url) as session:
-            pids = [str(p["product_id"]) for p in products_list]
+            pids = [str(p["product_id"]) for p in products_list if p.get("product_id") is not None]
             existing_records = session.query(Product).filter(
                 Product.shop_id == shop_id,
                 Product.product_id.in_(pids)
             ).all()
             existing_map = {p.product_id: p for p in existing_records}
 
+            latest_snap_subq = session.query(
+                InventorySnapshot.product_id,
+                func.max(InventorySnapshot.snapshot_id).label("max_id")
+            ).filter(
+                InventorySnapshot.shop_id == shop_id,
+                InventorySnapshot.product_id.in_(pids)
+            ).group_by(InventorySnapshot.product_id).subquery()
+            latest_snaps = session.query(InventorySnapshot).join(
+                latest_snap_subq, InventorySnapshot.snapshot_id == latest_snap_subq.c.max_id
+            ).all()
+            latest_snap_map = {s.product_id: s for s in latest_snaps}
+
             for p in products_list:
-                pid = str(p["product_id"])
+                pid = str(p.get("product_id", "")).strip()
                 if pid in existing_map:
                     rec = existing_map[pid]
-                    if "product_name" in p:
-                        rec.product_name = str(p["product_name"])
-                    if "category" in p:
-                        rec.category = str(p["category"])
-                    if "unit_price" in p:
-                        rec.unit_price = float(p["unit_price"])
-                    if "lead_time_days" in p:
-                        rec.lead_time_days = int(p["lead_time_days"])
-                    if "minimum_order_quantity" in p:
-                        rec.minimum_order_quantity = float(p["minimum_order_quantity"])
-                    if "case_pack_size" in p:
-                        rec.case_pack_size = float(p["case_pack_size"])
-                    if "is_active" in p:
+                    if "product_name" in p and p["product_name"] is not None and str(p["product_name"]).strip():
+                        rec.product_name = str(p["product_name"]).strip()
+                    if "category" in p and p["category"] is not None and str(p["category"]).strip():
+                        rec.category = str(p["category"]).strip()
+                    if "unit_price" in p and p["unit_price"] is not None:
+                        val = pd.to_numeric(p["unit_price"], errors="coerce")
+                        if pd.notna(val) and float(val) >= 0:
+                            rec.unit_price = float(val)
+                    if "lead_time_days" in p and p["lead_time_days"] is not None:
+                        val = pd.to_numeric(p["lead_time_days"], errors="coerce")
+                        if pd.notna(val):
+                            lead = max(1, int(val))
+                            rec.lead_time_days = lead
+                            if pid in latest_snap_map:
+                                latest_snap_map[pid].lead_time_days = lead
+                    if "minimum_order_quantity" in p and p["minimum_order_quantity"] is not None:
+                        val = pd.to_numeric(p["minimum_order_quantity"], errors="coerce")
+                        if pd.notna(val):
+                            rec.minimum_order_quantity = max(1.0, float(val))
+                    if "case_pack_size" in p and p["case_pack_size"] is not None:
+                        val = pd.to_numeric(p["case_pack_size"], errors="coerce")
+                        if pd.notna(val):
+                            rec.case_pack_size = max(1.0, float(val))
+                    if "is_active" in p and p["is_active"] is not None:
                         rec.is_active = bool(p["is_active"])
                     updated += 1
         return updated
@@ -249,8 +272,10 @@ class Repository:
             for _, row in df_daily.iterrows():
                 dt = pd.to_datetime(row["sale_date"]).date()
                 pid = str(row["product_id"])
-                qty = float(row["quantity_sold"])
-                rev = float(row["revenue"])
+                qty_val = pd.to_numeric(row["quantity_sold"], errors="coerce")
+                rev_val = pd.to_numeric(row["revenue"], errors="coerce")
+                qty = 0.0 if (pd.isna(qty_val) or qty_val == float("inf") or qty_val == float("-inf")) else max(0.0, float(qty_val))
+                rev = 0.0 if (pd.isna(rev_val) or rev_val == float("inf") or rev_val == float("-inf")) else max(0.0, float(rev_val))
                 key = (pid, dt)
 
                 if key in existing_map:
@@ -318,14 +343,20 @@ class Repository:
         with get_db_context(self.db_url) as session:
             now = datetime.now(timezone.utc)
             for s in snapshots:
+                def _num(val, default=0.0, min_val=0.0):
+                    v = pd.to_numeric(val, errors="coerce")
+                    if pd.isna(v) or v == float("inf") or v == float("-inf"):
+                        return default
+                    return max(min_val, float(v))
+
                 snap = InventorySnapshot(
                     shop_id=shop_id,
-                    product_id=str(s["product_id"]),
+                    product_id=str(s["product_id"]).strip(),
                     snapshot_date=now,
-                    on_hand_qty=float(s.get("on_hand_qty", 0.0)),
-                    on_order_qty=float(s.get("on_order_qty", 0.0)),
-                    backorders=float(s.get("backorders", 0.0)),
-                    lead_time_days=int(s.get("lead_time_days", 7))
+                    on_hand_qty=_num(s.get("on_hand_qty", 0.0), 0.0, 0.0),
+                    on_order_qty=_num(s.get("on_order_qty", 0.0), 0.0, 0.0),
+                    backorders=_num(s.get("backorders", 0.0), 0.0, 0.0),
+                    lead_time_days=max(1, int(_num(s.get("lead_time_days", 7), 7.0, 1.0)))
                 )
                 session.add(snap)
 
@@ -498,7 +529,10 @@ class Repository:
             recs = session.query(ReorderRecommendation).filter(ReorderRecommendation.run_id == run_id).all()
             for r in recs:
                 if r.product_id in overrides:
-                    r.suggested_qty = max(0.0, float(overrides[r.product_id]))
+                    val = pd.to_numeric(overrides[r.product_id], errors="coerce")
+                    if pd.isna(val) or val == float("inf") or val == float("-inf"):
+                        continue
+                    r.suggested_qty = max(0.0, float(val))
                     updated += 1
         return updated
 

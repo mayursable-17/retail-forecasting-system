@@ -393,3 +393,70 @@ def test_inventory_upload_blank_category_defaults_to_general(client):
     prods = [p for p in client.get("/api/products").json() if p["product_id"] == "INV-BLANK"]
     assert len(prods) == 1
     assert prods[0]["category"] == "General"
+
+
+def test_operational_defaults_zero_buffer_persists(client):
+    payload = {
+        "lead_time_days": 5,
+        "review_period_days": 7,
+        "service_level": 0.95,
+        "safety_stock_method": "buffer",
+        "replenishment_buffer_pct": 0.0
+    }
+    res = client.post("/api/shop/defaults", json=payload)
+    assert res.status_code == 200
+    shop = client.get("/api/shop").json()
+    assert shop["default_replenishment_buffer_pct"] == 0.0
+
+
+def test_catalog_lead_time_syncs_to_inventory_snapshot(client):
+    client.post("/api/demo/seed")
+    b_res = client.post("/api/products/batch", json={
+        "products": [{"product_id": "PROD-001", "lead_time_days": 11}]
+    })
+    assert b_res.status_code == 200
+    snaps = client.get("/api/inventory/snapshots").json()
+    p1_snap = [s for s in snaps if s["product_id"] == "PROD-001"]
+    assert len(p1_snap) == 1
+    assert p1_snap[0]["lead_time_days"] == 11
+
+
+def test_invalid_date_filter_returns_400(client):
+    assert client.get("/api/dashboard?start_date=not-a-date").status_code == 400
+    assert client.get("/api/analytics?end_date=bad-date").status_code == 400
+
+
+def test_forecast_models_endpoint(client):
+    res = client.get("/api/forecast/models")
+    assert res.status_code == 200
+    models = res.json()["models"]
+    ids = [m["id"] for m in models]
+    assert "Best Model (Auto-select)" in ids
+    assert "Croston Intermittent" in ids
+
+
+def test_sales_upload_all_invalid_rows_returns_400(client):
+    bad_csv = b"Date,Product_ID,Quantity,Revenue\nBAD_DATE,SKU-X,5,50\n"
+    mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "revenue": "Revenue"}
+    res = client.post(
+        "/api/upload/process",
+        files={"file": ("bad_sales.csv", bad_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(mapping)}
+    )
+    assert res.status_code == 400
+    assert "no valid sales rows" in res.json()["detail"].lower()
+
+
+def test_add_product_zero_initial_stock_creates_snapshot(client):
+    res = client.post("/api/products/add", json={
+        "product_id": "ZERO-STK-1",
+        "product_name": "Zero Stock Item",
+        "category": "Test",
+        "unit_price": 40.0,
+        "initial_stock": 0.0
+    })
+    assert res.status_code == 200
+    snaps = client.get("/api/inventory/snapshots").json()
+    match = [s for s in snaps if s["product_id"] == "ZERO-STK-1"]
+    assert len(match) == 1
+    assert match[0]["on_hand_qty"] == 0.0

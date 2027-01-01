@@ -96,3 +96,12 @@ def test_demand_model_trainer_and_predict(sample_daily_series):
     # Must guarantee non-negativity
     assert (forecast_df["predicted_demand"] >= 0.0).all()
     assert (forecast_df["lower_bound"] >= 0.0).all()
+
+
+def test_intermittent_demand_evaluates_croston():
+    dates = pd.date_range("2026-08-01", periods=50, freq="D")
+    qty = [0.0 if i % 4 != 0 else 5.0 for i in range(50)]
+    df = pd.DataFrame({"sale_date": dates, "quantity_sold": qty})
+    trainer = DemandModelTrainer(val_days=10)
+    res = trainer.train_and_evaluate(df, model_preference="Best Model (Auto-select)")
+    assert "Croston Intermittent" in res["candidate_evaluations"]

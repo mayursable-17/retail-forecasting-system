@@ -83,6 +83,21 @@ def chronological_split(
     return train_df, val_df
 
 
+def get_available_models() -> List[Dict[str, Any]]:
+    """List forecasting models and whether their optional dependencies are installed."""
+    return [
+        {"id": "Best Model (Auto-select)", "label": "Best Model (Auto-select)", "type": "auto", "available": True},
+        {"id": "Ridge Autoregressive ML", "label": "Ridge Autoregressive ML (Fast & Lean)", "type": "ml", "available": True},
+        {"id": "Random Forest Regressor", "label": "Random Forest Regressor", "type": "ml", "available": HAS_SKLEARN},
+        {"id": "XGBoost Regressor", "label": "XGBoost Regressor", "type": "ml", "available": HAS_XGBOOST},
+        {"id": "Croston Intermittent", "label": "Croston's Method (Intermittent)", "type": "baseline", "available": True},
+        {"id": "Exponential Smoothing", "label": "Exponential Smoothing", "type": "baseline", "available": True},
+        {"id": "Moving Average (7-day)", "label": "Moving Average (7-day)", "type": "baseline", "available": True},
+        {"id": "Seasonal Naive (7-day)", "label": "Seasonal Naive (7-day)", "type": "baseline", "available": True},
+        {"id": "Naive Baseline", "label": "Naive Baseline", "type": "baseline", "available": True},
+    ]
+
+
 class DemandModelTrainer:
     """Trains and compares forecasting models for a product time series."""
 
@@ -196,6 +211,17 @@ class DemandModelTrainer:
             "metrics": evaluate_forecast(val_actual, pred_es)
         }
 
+        # 4b. Croston's Method for intermittent / sparse demand
+        if zero_ratio >= 0.40 or model_preference == "Croston Intermittent":
+            croston = CrostonIntermittentForecaster(alpha=0.2).fit(train_feat[target_col])
+            pred_croston = croston.predict(val_horizon)
+            candidates["Croston Intermittent"] = {
+                "model": croston,
+                "type": "baseline",
+                "preds": pred_croston,
+                "metrics": evaluate_forecast(val_actual, pred_croston)
+            }
+
         # 5. ML Models (Ridge ML / XGBoost / Random Forest) if sufficient training data (>= 21 days)
         if len(train_feat) >= 21:
             X_train = train_feat[FEATURE_COLUMNS].values
@@ -264,6 +290,10 @@ class DemandModelTrainer:
         if model_preference != "Best Model (Auto-select)" and model_preference in candidates:
             chosen_name = model_preference
         else:
+            if model_preference != "Best Model (Auto-select)" and model_preference not in candidates:
+                data_notes.append(
+                    f"Requested model '{model_preference}' is unavailable in this environment or requires more history; auto-selected best available model."
+                )
             # Select model with lowest validation WAPE, then lowest MAE
             chosen_name = min(
                 candidates.keys(),

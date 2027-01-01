@@ -107,7 +107,8 @@ class DataCleaner:
             self.actions_taken.append("Derived product_name from product_id column.")
 
         df["product_id"] = df["product_id"].astype(str).str.strip()
-        df["product_name"] = df["product_name"].astype(str).str.strip()
+        df["product_name"] = df["product_name"].fillna(df["product_id"]).astype(str).str.strip()
+        df.loc[df["product_name"].isin(["nan", "None", "", "null", "N/A"]), "product_name"] = df["product_id"]
 
         # Check missing or invalid product identifiers
         invalid_pids = df["product_id"].isin(["nan", "None", "", "null", "N/A"])
@@ -153,7 +154,7 @@ class DataCleaner:
 
         # Case B: Revenue is missing, but Quantity and Unit Price are present
         rev_imputed = 0
-        missing_rev_mask = df["revenue"].isnull() & df["quantity"].notnull() & df["unit_price"].notnull()
+        missing_rev_mask = df["revenue"].isnull() & df["quantity"].notnull() & df["unit_price"].notnull() & (df["unit_price"] >= 0)
         if missing_rev_mask.sum() > 0:
             df.loc[missing_rev_mask, "revenue"] = (
                 df.loc[missing_rev_mask, "quantity"] * df.loc[missing_rev_mask, "unit_price"]
@@ -204,10 +205,11 @@ class DataCleaner:
         # Required valid date and valid product_id
         valid_date_mask = df["date"].notnull()
         valid_prod_mask = ~df["product_id"].isin(["nan", "None", "", "null", "N/A"])
-        valid_qty_mask = df["quantity"].notnull()
-        valid_price_mask = (df["unit_price"].isnull()) | (df["unit_price"] >= 0)
+        valid_qty_mask = df["quantity"].notnull() & np.isfinite(df["quantity"])
+        valid_price_mask = df["unit_price"].isnull() | (np.isfinite(df["unit_price"]) & (df["unit_price"] >= 0))
+        valid_rev_mask = df["revenue"].isnull() | np.isfinite(df["revenue"])
 
-        accepted_mask = valid_date_mask & valid_prod_mask & valid_qty_mask & valid_price_mask
+        accepted_mask = valid_date_mask & valid_prod_mask & valid_qty_mask & valid_price_mask & valid_rev_mask
         if not allow_returns:
             accepted_mask = accepted_mask & (~neg_qty_mask)
 
@@ -230,6 +232,7 @@ class DataCleaner:
             "flagged_rows": flagged_count,
             "excluded_rows": excluded_count,
             "missing_dates": int(missing_dates),
+            "invalid_dates": int(invalid_dates),
             "missing_products": int(missing_products),
             "duplicate_records": int(duplicate_records),
             "negative_quantities": int(negative_qtys),
@@ -275,29 +278,35 @@ class DataCleaner:
             df["category"] = df["category"].fillna("General").astype(str).str.strip()
             df.loc[df["category"].isin(["nan", "None", "", "null", "N/A"]), "category"] = "General"
 
-        # Numerics
+        # Numerics (sanitize inf/-inf and NaN)
+        def _clean_num(series, fill_val, lower=None):
+            s = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(fill_val)
+            if lower is not None:
+                s = s.clip(lower=lower)
+            return s
+
         if "stock" in df.columns:
-            df["stock"] = pd.to_numeric(df["stock"], errors="coerce").fillna(0.0)
+            df["stock"] = _clean_num(df["stock"], 0.0)
         else:
             df["stock"] = 0.0
 
         if "on_order" in df.columns:
-            df["on_order"] = pd.to_numeric(df["on_order"], errors="coerce").fillna(0.0).clip(lower=0.0)
+            df["on_order"] = _clean_num(df["on_order"], 0.0, lower=0.0)
         else:
             df["on_order"] = 0.0
 
         if "lead_time" in df.columns:
-            df["lead_time"] = pd.to_numeric(df["lead_time"], errors="coerce").fillna(7).clip(lower=1).astype(int)
+            df["lead_time"] = _clean_num(df["lead_time"], 7.0, lower=1.0).astype(int)
         else:
             df["lead_time"] = 7
 
         if "min_order_qty" in df.columns:
-            df["min_order_qty"] = pd.to_numeric(df["min_order_qty"], errors="coerce").fillna(1.0).clip(lower=1.0)
+            df["min_order_qty"] = _clean_num(df["min_order_qty"], 1.0, lower=1.0)
         else:
             df["min_order_qty"] = 1.0
 
         if "case_pack" in df.columns:
-            df["case_pack"] = pd.to_numeric(df["case_pack"], errors="coerce").fillna(1.0).clip(lower=1.0)
+            df["case_pack"] = _clean_num(df["case_pack"], 1.0, lower=1.0)
         else:
             df["case_pack"] = 1.0
 

@@ -44,7 +44,9 @@ def format_excel_sheet(ws, title_header: str = None):
         for col_idx in range(1, ws.max_column + 1):
             cell = ws.cell(row=row_idx, column=col_idx)
             cell.border = border_thin
-            if isinstance(cell.value, (int, float)):
+            if isinstance(cell.value, bool):
+                cell.alignment = Alignment(horizontal="center")
+            elif isinstance(cell.value, (int, float)):
                 cell.alignment = Alignment(horizontal="right")
             elif isinstance(cell.value, (datetime, pd.Timestamp)):
                 cell.number_format = "YYYY-MM-DD"

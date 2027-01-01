@@ -70,6 +70,14 @@ def generate_mode_a_recommendations(
     return recommendations
 
 
+def _safe_float(val: Any, default: float = 0.0, min_val: Optional[float] = None) -> float:
+    v = pd.to_numeric(val, errors="coerce")
+    if pd.isna(v) or not np.isfinite(float(v)):
+        return default
+    res = float(v)
+    return max(min_val, res) if min_val is not None else res
+
+
 def generate_mode_b_recommendations(
     forecast_results_df: pd.DataFrame,
     inventory_snapshots_df: pd.DataFrame,
@@ -95,7 +103,8 @@ def generate_mode_b_recommendations(
     daily_std_map = {}
     if not historical_daily_sales_df.empty:
         for pid, group in historical_daily_sales_df.groupby("product_id"):
-            daily_std_map[str(pid)] = float(group["quantity_sold"].std(ddof=1)) if len(group) > 1 else 0.0
+            std_val = float(group["quantity_sold"].std(ddof=1)) if len(group) > 1 else 0.0
+            daily_std_map[str(pid)] = 0.0 if (pd.isna(std_val) or not np.isfinite(std_val)) else std_val
 
     for pid, group in forecast_results_df.groupby("product_id"):
         pid_str = str(pid)
@@ -128,12 +137,12 @@ def generate_mode_b_recommendations(
             })
             continue
 
-        on_hand = float(inv_data.get("on_hand_qty", 0.0))
-        on_order = float(inv_data.get("on_order_qty", 0.0))
-        backorders = float(inv_data.get("backorders", 0.0))
-        lead_time = max(1, int(inv_data.get("lead_time_days", 7)))
-        moq = float(inv_data.get("minimum_order_quantity", 1.0))
-        case_pack = float(inv_data.get("case_pack_size", 1.0))
+        on_hand = _safe_float(inv_data.get("on_hand_qty", 0.0), 0.0, min_val=0.0)
+        on_order = _safe_float(inv_data.get("on_order_qty", 0.0), 0.0, min_val=0.0)
+        backorders = _safe_float(inv_data.get("backorders", 0.0), 0.0, min_val=0.0)
+        lead_time = max(1, int(_safe_float(inv_data.get("lead_time_days", 7), 7.0, min_val=1.0)))
+        moq = _safe_float(inv_data.get("minimum_order_quantity", 1.0), 1.0, min_val=1.0)
+        case_pack = _safe_float(inv_data.get("case_pack_size", 1.0), 1.0, min_val=1.0)
 
         # 1. Inventory Position
         inv_position = calculate_inventory_position(on_hand, on_order, backorders)

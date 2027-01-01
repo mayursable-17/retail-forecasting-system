@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from fastapi import FastAPI, Request, UploadFile, File, Form, Query, HTTPException, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.config import (
     DEFAULT_CURRENCY, DEFAULT_CURRENCY_CODE, ALLOWED_HORIZONS,
@@ -35,7 +35,7 @@ from src.analytics.kpis import (
     compute_overview_kpis, get_top_and_bottom_products,
     compute_category_breakdown, compute_weekday_weekend_stats
 )
-from src.forecasting.train import DemandModelTrainer
+from src.forecasting.train import DemandModelTrainer, get_available_models
 from src.forecasting.predict import generate_future_forecast
 from src.inventory.recommendations import (
     generate_mode_a_recommendations, generate_mode_b_recommendations
@@ -297,33 +297,40 @@ def get_shop_info():
 
 
 class ShopProfileUpdate(BaseModel):
-    shop_name: str
-    shop_type: str
-    currency_symbol: str
-    currency_code: str
+    shop_name: str = Field(..., min_length=1, max_length=150)
+    shop_type: str = Field(..., min_length=1, max_length=80)
+    currency_symbol: str = Field(..., min_length=1, max_length=10)
+    currency_code: str = Field(..., min_length=1, max_length=10)
 
 
 @app.post("/api/shop")
 def update_shop_profile(data: ShopProfileUpdate):
     repo = get_repo()
-    success = repo.update_shop_settings(1, data.shop_name, data.shop_type, data.currency_symbol, data.currency_code)
+    success = repo.update_shop_settings(
+        1,
+        data.shop_name.strip(),
+        data.shop_type.strip(),
+        data.currency_symbol.strip(),
+        data.currency_code.strip().upper()
+    )
     return {"success": success}
 
 
 class OperationalDefaultsUpdate(BaseModel):
-    lead_time_days: int
-    review_period_days: int
-    service_level: float
+    lead_time_days: int = Field(..., ge=1, le=365)
+    review_period_days: int = Field(..., ge=1, le=180)
+    service_level: float = Field(..., gt=0.0, lt=1.0)
     safety_stock_method: str
-    replenishment_buffer_pct: float
+    replenishment_buffer_pct: float = Field(..., ge=0.0, le=5.0)
 
 
 @app.post("/api/shop/defaults")
 def update_operational_defaults(data: OperationalDefaultsUpdate):
+    method = data.safety_stock_method if data.safety_stock_method in ("variability", "buffer") else "variability"
     repo = get_repo()
     success = repo.update_shop_operational_defaults(
         1, data.lead_time_days, data.review_period_days,
-        data.service_level, data.safety_stock_method, data.replenishment_buffer_pct
+        data.service_level, method, data.replenishment_buffer_pct
     )
     return {"success": success}
 
@@ -351,10 +358,16 @@ def get_dashboard_data(
     filtered_df["dt"] = pd.to_datetime(filtered_df["sale_date"]).dt.date
 
     if start_date:
-        s_d = pd.to_datetime(start_date).date()
+        try:
+            s_d = pd.to_datetime(start_date).date()
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Invalid start_date format: '{start_date}'. Expected YYYY-MM-DD.")
         filtered_df = filtered_df[filtered_df["dt"] >= s_d]
     if end_date:
-        e_d = pd.to_datetime(end_date).date()
+        try:
+            e_d = pd.to_datetime(end_date).date()
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Invalid end_date format: '{end_date}'. Expected YYYY-MM-DD.")
         filtered_df = filtered_df[filtered_df["dt"] <= e_d]
 
     # Category filter
@@ -439,9 +452,15 @@ def get_analytics_data(
     df["dt"] = pd.to_datetime(df["sale_date"]).dt.date
 
     if start_date:
-        df = df[df["dt"] >= pd.to_datetime(start_date).date()]
+        try:
+            df = df[df["dt"] >= pd.to_datetime(start_date).date()]
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Invalid start_date format: '{start_date}'. Expected YYYY-MM-DD.")
     if end_date:
-        df = df[df["dt"] <= pd.to_datetime(end_date).date()]
+        try:
+            df = df[df["dt"] <= pd.to_datetime(end_date).date()]
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Invalid end_date format: '{end_date}'. Expected YYYY-MM-DD.")
     if categories:
         cat_list = [c.strip() for c in categories.split(",") if c.strip()]
         if cat_list:
@@ -556,31 +575,35 @@ def batch_update_products(data: ProductBatchUpdate):
 
 
 class ProductAdd(BaseModel):
-    product_id: str
-    product_name: str
+    product_id: str = Field(..., min_length=1, max_length=100)
+    product_name: str = Field(..., min_length=1, max_length=255)
     category: str = "General"
-    unit_price: float = 0.0
-    lead_time_days: int = 7
-    minimum_order_quantity: float = 1.0
-    case_pack_size: float = 1.0
-    initial_stock: float = 0.0
+    unit_price: float = Field(0.0, ge=0.0)
+    lead_time_days: int = Field(7, ge=1, le=365)
+    minimum_order_quantity: float = Field(1.0, ge=1.0)
+    case_pack_size: float = Field(1.0, ge=1.0)
+    initial_stock: Optional[float] = Field(None, ge=0.0)
 
 
 @app.post("/api/products/add")
 def add_product(data: ProductAdd):
+    pid = data.product_id.strip()
+    pname = data.product_name.strip()
+    if not pid or not pname:
+        raise HTTPException(status_code=400, detail="Product ID and Product Name cannot be empty.")
     repo = get_repo()
     repo.upsert_products(1, [{
-        "product_id": data.product_id.strip(),
-        "product_name": data.product_name.strip(),
-        "category": data.category.strip(),
+        "product_id": pid,
+        "product_name": pname,
+        "category": (data.category or "General").strip() or "General",
         "unit_price": data.unit_price,
         "lead_time_days": data.lead_time_days,
         "minimum_order_quantity": data.minimum_order_quantity,
         "case_pack_size": data.case_pack_size
     }])
-    if data.initial_stock > 0:
+    if data.initial_stock is not None:
         repo.save_inventory_snapshot(1, [{
-            "product_id": data.product_id.strip(),
+            "product_id": pid,
             "on_hand_qty": data.initial_stock,
             "on_order_qty": 0.0,
             "backorders": 0.0,
@@ -644,6 +667,12 @@ def get_latest_quality_report():
 
 
 # ---------------- FORECASTING & INVENTORY ----------------
+
+@app.get("/api/forecast/models")
+def list_forecast_models():
+    """Return available forecasting algorithms and runtime dependency status."""
+    return {"models": get_available_models()}
+
 
 class ForecastRequest(BaseModel):
     product_id: Optional[str] = None
@@ -779,11 +808,11 @@ def get_latest_forecast(product_id: Optional[str] = None):
 
 class OptimizationRequest(BaseModel):
     mode: str = "Workflow B"  # "Workflow B" or "Workflow A"
-    review_period_days: int = 7
+    review_period_days: int = Field(7, ge=1, le=180)
     safety_stock_method: str = "variability"
-    service_level: float = 0.95
-    buffer_percentage: float = 0.20
-    planning_period_days: int = 15
+    service_level: float = Field(0.95, gt=0.0, lt=1.0)
+    buffer_percentage: float = Field(0.20, ge=0.0, le=5.0)
+    planning_period_days: int = Field(15, ge=1, le=180)
 
 
 @app.post("/api/inventory/optimize")
@@ -893,6 +922,8 @@ async def preview_upload(
             "sample_rows": sample_rows,
             "all_columns": list(raw_df.columns)
         })
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -927,6 +958,11 @@ async def process_upload(
 
         if req_type == "sales":
             cleaned_df, quality_report = cleaner.clean_sales_data(raw_df, allow_returns=allow_returns)
+            if cleaned_df.empty:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No valid sales rows remained after data cleaning. Please verify your column mappings and date/quantity formats."
+                )
             df_daily = aggregate_daily_sales(cleaned_df, shop_id=1, fill_gaps_with_zeros=True)
 
             prods_to_upsert = []
@@ -967,6 +1003,11 @@ async def process_upload(
             })
         else:
             cleaned_inv, inv_report = cleaner.clean_inventory_data(raw_df)
+            if cleaned_inv.empty:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No valid inventory rows remained after data cleaning. Please verify your column mappings."
+                )
             prods_to_upsert = []
             snapshots = []
             for _, row in cleaned_inv.iterrows():
@@ -1012,6 +1053,8 @@ async def process_upload(
                 "products_count": len(snapshots),
                 "quality_report": inv_report
             })
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

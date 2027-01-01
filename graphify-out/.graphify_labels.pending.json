@@ -11,6 +11,7 @@
   "9": "index.py",
   "10": "Retail Sales Forecasting & Inventory Optimization System",
   "11": "validation.py",
+  "12": "VercelPathRewriteMiddleware",
   "13": "analytics/__init__.py",
   "14": "database/__init__.py",
   "15": "exports/__init__.py",

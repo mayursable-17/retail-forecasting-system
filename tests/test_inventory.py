@@ -122,3 +122,32 @@ def test_mode_b_recommendations_full():
     assert r["suggested_qty"] > 0
     # Must be rounded to multiple of case_pack (5)
     assert r["suggested_qty"] % 5.0 == 0.0
+
+
+def test_mode_b_handles_nan_inventory_metadata():
+    forecast_df = pd.DataFrame([
+        {"forecast_date": f"2026-11-{i:02d}", "product_id": "P_NAN", "product_name": "NaN Meta", "category": "General", "predicted_demand": 4.0}
+        for i in range(1, 15)
+    ])
+    inv_df = pd.DataFrame([{
+        "product_id": "P_NAN",
+        "on_hand_qty": 2.0,
+        "on_order_qty": float("nan"),
+        "backorders": None,
+        "lead_time_days": float("nan"),
+        "minimum_order_quantity": float("nan"),
+        "case_pack_size": None
+    }])
+    hist_df = pd.DataFrame([{"product_id": "P_NAN", "quantity_sold": 4.0}])
+    recs = generate_mode_b_recommendations(
+        forecast_results_df=forecast_df,
+        inventory_snapshots_df=inv_df,
+        historical_daily_sales_df=hist_df,
+        review_period_days=7,
+        safety_stock_method="variability",
+        service_level=0.95,
+        buffer_percentage=0.20
+    )
+    assert len(recs) == 1
+    assert recs[0]["suggested_qty"] >= 0.0
+    assert recs[0]["risk_status"] in ["Stock Risk", "Reorder Review", "Adequate Stock"]

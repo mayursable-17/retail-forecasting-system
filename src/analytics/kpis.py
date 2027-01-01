@@ -16,10 +16,10 @@ def compute_overview_kpis(df_sales_daily: pd.DataFrame) -> Dict[str, Any]:
             "total_units_sold": 0.0,
             "total_products": 0,
             "avg_daily_revenue": 0.0,
+            "avg_daily_units": 0.0,
             "total_days": 0,
             "start_date": None,
-            "end_date": None,
-            "avg_order_value": 0.0
+            "end_date": None
         }
 
     df = df_sales_daily.copy()
@@ -31,6 +31,7 @@ def compute_overview_kpis(df_sales_daily: pd.DataFrame) -> Dict[str, Any]:
     unique_days = int(df["sale_date"].dt.date.nunique())
 
     avg_daily_revenue = (total_revenue / unique_days) if unique_days > 0 else 0.0
+    avg_daily_units = (total_units / unique_days) if unique_days > 0 else 0.0
     start_date = df["sale_date"].min().strftime("%Y-%m-%d")
     end_date = df["sale_date"].max().strftime("%Y-%m-%d")
 
@@ -39,6 +40,7 @@ def compute_overview_kpis(df_sales_daily: pd.DataFrame) -> Dict[str, Any]:
         "total_units_sold": round(total_units, 1),
         "total_products": unique_products,
         "avg_daily_revenue": round(avg_daily_revenue, 2),
+        "avg_daily_units": round(avg_daily_units, 1),
         "total_days": unique_days,
         "start_date": start_date,
         "end_date": end_date
