@@ -72,7 +72,7 @@ STANDARD_COLUMNS = {
     "revenue": ["revenue", "sales_amount", "total_sales", "amount", "total_amount", "sales", "net_amount"],
     "stock": ["stock", "current_stock", "inventory_level", "stock_available", "on_hand", "quantity_on_hand", "qty_on_hand"],
     "on_order": ["on_order", "pending_stock", "units_on_order", "incoming_stock", "qty_on_order"],
-    "lead_time": ["lead_time", "supplier_lead_time", "delivery_days", "lead_time_days"],
+    "lead_time": ["lead_time", "supplier_lead_time", "supplier_lead_days", "lead_days", "delivery_days", "lead_time_days"],
     "min_order_qty": ["moq", "minimum_order_quantity", "min_order_qty", "min_order"],
     "case_pack": ["case_pack", "case_pack_size", "pack_size", "batch_size"]
 }

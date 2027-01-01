@@ -1189,6 +1189,7 @@
         let stockSnapshotsMap = {};
         let catalogProductsMap = {};
         let availableModelsList = null;
+        let lastUploadedQuality = null;
 
         const VALID_TABS = ['dashboard', 'upload', 'quality', 'analytics', 'forecasting', 'inventory', 'products', 'reports', 'settings'];
 
@@ -1483,6 +1484,7 @@
             const [t, s] = meta[tabId] || ['Dashboard', ''];
             document.getElementById('page-title').innerText = t;
             document.getElementById('page-subtitle').innerText = s;
+            window.scrollTo(0, 0);
 
             if (tabId === 'dashboard') fetchDashboardData();
             if (tabId === 'analytics') fetchAnalyticsData();
@@ -2471,36 +2473,45 @@
         }
 
         // ---------------- QUALITY TAB ----------------
-        async function fetchQualityReport() {
-            try {
-                const res = await fetch('/api/quality/latest');
-                const data = await res.json();
-                const banner = document.getElementById('qual-source-banner');
-                const detailGrid = document.getElementById('qual-detail-grid');
-                if (!data.has_report) {
-                    banner.classList.add('hidden');
-                    detailGrid.innerHTML = '';
-                    document.getElementById('qual-initial').innerText = '0';
-                    document.getElementById('qual-accepted').innerText = '0';
-                    document.getElementById('qual-flagged').innerText = '0';
-                    document.getElementById('qual-excluded').innerText = '0';
-                    Plotly.purge('plot-quality-pie');
-                    document.getElementById('qual-actions-list').innerHTML = '<li class="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-400">No upload audit report available yet.</li>';
-                    return;
-                }
+        function renderQualityReport(data) {
+            const banner = document.getElementById('qual-source-banner');
+            const detailGrid = document.getElementById('qual-detail-grid');
+            if (!data || !data.has_report || !data.quality_report) {
+                banner.classList.add('hidden');
+                detailGrid.innerHTML = '';
+                document.getElementById('qual-initial').innerText = '0';
+                document.getElementById('qual-accepted').innerText = '0';
+                document.getElementById('qual-flagged').innerText = '0';
+                document.getElementById('qual-excluded').innerText = '0';
+                Plotly.purge('plot-quality-pie');
+                document.getElementById('qual-actions-list').innerHTML = '<li class="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-400">No upload audit report available yet.</li>';
+                return;
+            }
 
-                const q = data.quality_report;
-                banner.classList.remove('hidden');
-                document.getElementById('qual-file-name').innerText = data.file_name || 'Upload';
-                document.getElementById('qual-uploaded-at').innerText = data.uploaded_at || '';
-                document.getElementById('qual-returns-policy').innerText = `Policy: ${q.returns_policy || 'Standard'}`;
+            const q = data.quality_report;
+            const isInventory = data.upload_type === 'inventory' || ('negative_stock_fixed' in q && !('missing_dates' in q));
+            banner.classList.remove('hidden');
+            document.getElementById('qual-file-name').innerText = data.file_name || 'Upload';
+            document.getElementById('qual-uploaded-at').innerText = data.uploaded_at || 'Just now';
+            document.getElementById('qual-returns-policy').innerText = isInventory
+                ? 'Type: Inventory Snapshot Audit'
+                : `Policy: ${q.returns_policy || 'Standard'}`;
 
-                document.getElementById('qual-initial').innerText = Number(q.initial_rows || 0).toLocaleString();
-                document.getElementById('qual-accepted').innerText = Number(q.accepted_rows || 0).toLocaleString();
-                document.getElementById('qual-flagged').innerText = Number(q.flagged_rows || 0).toLocaleString();
-                document.getElementById('qual-excluded').innerText = Number(q.excluded_rows || 0).toLocaleString();
+            document.getElementById('qual-initial').innerText = Number(q.initial_rows || 0).toLocaleString();
+            document.getElementById('qual-accepted').innerText = Number(q.accepted_rows || 0).toLocaleString();
+            document.getElementById('qual-flagged').innerText = Number(q.flagged_rows || 0).toLocaleString();
+            document.getElementById('qual-excluded').innerText = Number(q.excluded_rows || 0).toLocaleString();
 
-                const chips = [
+            const chips = isInventory
+                ? [
+                    ['Accepted SKUs', q.accepted_rows, 'text-emerald-600'],
+                    ['Neg Stock Fixed', q.negative_stock_fixed, 'text-amber-600'],
+                    ['Flagged Rows', q.flagged_rows, 'text-amber-600'],
+                    ['Excluded Rows', q.excluded_rows, 'text-rose-600'],
+                    ['Total Rows', q.initial_rows, 'text-blue-600'],
+                    ['Audit Mode', 'Stock', 'text-slate-700']
+                ]
+                : [
                     ['Missing Dates', q.missing_dates, 'text-rose-600'],
                     ['Invalid Dates', q.invalid_dates, 'text-rose-600'],
                     ['Missing SKUs', q.missing_products, 'text-amber-600'],
@@ -2508,39 +2519,50 @@
                     ['Returns (-Qty)', q.negative_quantities, 'text-blue-600'],
                     ['Imputed Values', (q.imputed_quantities || 0) + (q.imputed_revenues || 0) + (q.imputed_prices || 0), 'text-emerald-600']
                 ];
-                detailGrid.innerHTML = chips.map(([label, val, cls]) => `
-                    <div class="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-xs text-center">
-                        <div class="text-lg font-black tabular-nums ${cls}">${Number(val || 0).toLocaleString()}</div>
-                        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mt-0.5">${escapeHtml(label)}</div>
-                    </div>
-                `).join('');
+            detailGrid.innerHTML = chips.map(([label, val, cls]) => `
+                <div class="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-xs text-center">
+                    <div class="text-lg font-black tabular-nums ${cls}">${typeof val === 'string' ? escapeHtml(val) : Number(val || 0).toLocaleString()}</div>
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mt-0.5">${escapeHtml(label)}</div>
+                </div>
+            `).join('');
 
-                const rawSlices = [
-                    { label: 'Accepted Clean', val: Number(q.accepted_rows || 0), color: '#10b981' },
-                    { label: 'Flagged & Adjusted', val: Number(q.flagged_rows || 0), color: '#f59e0b' },
-                    { label: 'Excluded', val: Number(q.excluded_rows || 0), color: '#e11d48' }
-                ];
-                const nonZeroSlices = rawSlices.filter(s => s.val > 0);
-                const pieSlices = nonZeroSlices.length > 0 ? nonZeroSlices : rawSlices;
-                Plotly.newPlot('plot-quality-pie', [{
-                    labels: pieSlices.map(s => s.label),
-                    values: pieSlices.map(s => s.val),
-                    type: 'pie',
-                    hole: 0.52,
-                    textinfo: 'percent',
-                    marker: { colors: pieSlices.map(s => s.color) },
-                    hovertemplate: '<b>%{label}</b>: %{value} row(s) (%{percent})<extra></extra>'
-                }], {
-                    margin: { l: 10, r: 10, t: 10, b: 36 },
-                    template: 'plotly_white',
-                    legend: { orientation: 'h', y: -0.08, x: 0.5, xanchor: 'center' }
-                }, { responsive: true, displayModeBar: false });
+            const rawSlices = [
+                { label: 'Accepted Clean', val: Number(q.accepted_rows || 0), color: '#10b981' },
+                { label: 'Flagged & Adjusted', val: Number(q.flagged_rows || 0), color: '#f59e0b' },
+                { label: 'Excluded', val: Number(q.excluded_rows || 0), color: '#e11d48' }
+            ];
+            const nonZeroSlices = rawSlices.filter(s => s.val > 0);
+            const pieSlices = nonZeroSlices.length > 0 ? nonZeroSlices : rawSlices;
+            Plotly.newPlot('plot-quality-pie', [{
+                labels: pieSlices.map(s => s.label),
+                values: pieSlices.map(s => s.val),
+                type: 'pie',
+                hole: 0.52,
+                textinfo: 'percent',
+                marker: { colors: pieSlices.map(s => s.color) },
+                hovertemplate: '<b>%{label}</b>: %{value} row(s) (%{percent})<extra></extra>'
+            }], {
+                margin: { l: 10, r: 10, t: 10, b: 36 },
+                template: 'plotly_white',
+                legend: { orientation: 'h', y: -0.08, x: 0.5, xanchor: 'center' }
+            }, { responsive: true, displayModeBar: false });
 
-                const list = document.getElementById('qual-actions-list');
-                const actions = q.cleaning_actions || [];
-                list.innerHTML = actions.length
-                    ? actions.map(act => `<li class="p-2.5 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-2"><i class="fa-solid fa-check text-emerald-500 mt-0.5"></i> <span>${escapeHtml(act)}</span></li>`).join('')
-                    : '<li class="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-slate-400">No anomalies detected.</li>';
+            const list = document.getElementById('qual-actions-list');
+            const actions = q.cleaning_actions || q.actions || [];
+            list.innerHTML = actions.length
+                ? actions.map(act => `<li class="p-2.5 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-2"><i class="fa-solid fa-check text-emerald-500 mt-0.5"></i> <span>${escapeHtml(act)}</span></li>`).join('')
+                : '<li class="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-slate-400">No anomalies detected.</li>';
+        }
+
+        async function fetchQualityReport() {
+            if (lastUploadedQuality) {
+                renderQualityReport(lastUploadedQuality);
+                return;
+            }
+            try {
+                const res = await fetch('/api/quality/latest');
+                const data = await res.json();
+                renderQualityReport(data);
             } catch (err) {
                 console.error('Error loading quality report:', err);
             }
@@ -2720,6 +2742,14 @@
                 }
                 const data = await res.json();
                 showToast(`Upload complete! Cleaned ${data.rows_cleaned ?? data.products_count} record(s).`, 'success', 4500);
+                // Preserve just-uploaded audit report so the Quality tab shows it immediately
+                lastUploadedQuality = {
+                    has_report: true,
+                    file_name: data.file_name || uploadedFile.name,
+                    upload_type: data.upload_type || datasetType,
+                    uploaded_at: new Date().toLocaleString(),
+                    quality_report: data.quality_report
+                };
                 // Reset upload form cleanly
                 uploadedFile = null;
                 selectedSheet = null;

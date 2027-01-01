@@ -661,6 +661,7 @@ def get_latest_quality_report():
     return {
         "has_report": True,
         "file_name": upload.get("file_name"),
+        "upload_type": upload.get("upload_type", "sales"),
         "uploaded_at": upload.get("uploaded_at"),
         "quality_report": upload["quality_summary"]
     }
@@ -996,6 +997,8 @@ async def process_upload(
             return _sanitize_for_json({
                 "success": True,
                 "upload_id": upload_id,
+                "file_name": file.filename,
+                "upload_type": "sales",
                 "rows_cleaned": len(cleaned_df),
                 "daily_records_saved": rows_saved,
                 "products_count": len(prods_to_upsert),
@@ -1050,6 +1053,8 @@ async def process_upload(
             return _sanitize_for_json({
                 "success": True,
                 "upload_id": upload_id,
+                "file_name": file.filename,
+                "upload_type": "inventory",
                 "products_count": len(snapshots),
                 "quality_report": inv_report
             })
