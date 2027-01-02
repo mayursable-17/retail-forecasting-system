@@ -1380,6 +1380,7 @@
 
         async function initApp() {
             setupDropZone();
+            setupDelegatedListeners();
             await fetchShopInfo();
             toggleInvWorkflowMode();
             const hashTab = (window.location.hash || '').replace('#', '').trim();
@@ -1387,6 +1388,18 @@
                 navigate(hashTab);
             } else {
                 await fetchDashboardData();
+            }
+        }
+
+        function setupDelegatedListeners() {
+            const recsTbody = document.getElementById('recs-table-body');
+            if (recsTbody && !recsTbody.dataset.rationaleBound) {
+                recsTbody.dataset.rationaleBound = 'true';
+                recsTbody.addEventListener('click', (e) => {
+                    const btn = e.target.closest('button[data-action="view-rationale"]');
+                    if (!btn) return;
+                    openRationaleModal(btn.dataset.pid);
+                });
             }
         }
 
@@ -2254,7 +2267,7 @@
                             <input type="number" min="0" step="1" value="${Number(r.suggested_qty || 0).toFixed(0)}" oninput="recalculateLivePO()" class="po-qty-input w-20 text-center text-xs font-bold bg-white border border-slate-300 rounded-lg p-1.5 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none">
                         </td>
                         <td class="py-2.5 pl-2 text-right whitespace-nowrap">
-                            <button onclick="openRationaleModal('${escapeHtml(r.product_id).replace(/'/g, '&#39;')}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 transition">
+                            <button type="button" data-action="view-rationale" data-pid="${escapeHtml(r.product_id)}" class="btn-view-rationale inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 transition">
                                 <i class="fa-regular fa-circle-question"></i> View
                             </button>
                         </td>
