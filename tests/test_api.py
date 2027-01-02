@@ -586,4 +586,75 @@ def test_inventory_snapshot_validation_returns_422(client):
         assert res.status_code == 422, f"Expected 422 for {payload}, got {res.status_code}"
 
 
+def test_demo_data_labeled_and_removed_on_first_real_upload(client):
+    assert client.post("/api/demo/seed").status_code == 200
+    assert client.get("/api/shop").json().get("is_demo_data") is True
+    assert client.get("/api/dashboard").json().get("is_demo_data") is True
+    demo_prods = client.get("/api/products").json()
+    assert any(p["product_id"] == "PROD-001" for p in demo_prods)
+
+    # Invalid upload must NOT wipe demo data
+    bad_csv = b"Date,Product_ID,Quantity,Revenue\nBAD_DATE,SKU-BAD,5,50\n"
+    bad_map = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "revenue": "Revenue"}
+    res_bad = client.post(
+        "/api/upload/process",
+        files={"file": ("bad.csv", bad_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(bad_map)}
+    )
+    assert res_bad.status_code == 400
+    assert client.get("/api/dashboard").json().get("is_demo_data") is True
+
+    # First real upload removes demo data completely
+    real_csv = (
+        b"Date,Product_ID,Product_Name,Category,Quantity,Unit_Price,Revenue\n"
+        b"2026-10-01,REAL-1,Real Rice,Grains,10,60,600\n"
+    )
+    real_map = {
+        "date": "Date", "product_id": "Product_ID", "product_name": "Product_Name",
+        "category": "Category", "quantity": "Quantity", "unit_price": "Unit_Price", "revenue": "Revenue"
+    }
+    res_real = client.post(
+        "/api/upload/process",
+        files={"file": ("real1.csv", real_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(real_map)}
+    )
+    assert res_real.status_code == 200
+    assert res_real.json().get("demo_data_removed") is True
+    assert client.get("/api/shop").json().get("is_demo_data") is False
+    assert client.get("/api/dashboard").json().get("is_demo_data") is False
+
+    pids_after_1 = {p["product_id"] for p in client.get("/api/products").json()}
+    assert pids_after_1 == {"REAL-1"}
+
+    # Second real upload keeps REAL-1 and adds REAL-2
+    real_csv_2 = (
+        b"Date,Product_ID,Product_Name,Category,Quantity,Unit_Price,Revenue\n"
+        b"2026-10-02,REAL-2,Real Dal,Pulses,4,120,480\n"
+    )
+    res_real_2 = client.post(
+        "/api/upload/process",
+        files={"file": ("real2.csv", real_csv_2, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(real_map)}
+    )
+    assert res_real_2.status_code == 200
+    assert res_real_2.json().get("demo_data_removed") is False
+    pids_after_2 = {p["product_id"] for p in client.get("/api/products").json()}
+    assert pids_after_2 == {"REAL-1", "REAL-2"}
+
+    # First real inventory upload also removes demo data
+    assert client.post("/api/demo/seed").status_code == 200
+    assert client.get("/api/shop").json().get("is_demo_data") is True
+    inv_csv = b"Product_ID,Product_Name,Stock\nREAL-INV-1,Real Oil,25\n"
+    inv_map = {"product_id": "Product_ID", "product_name": "Product_Name", "stock": "Stock"}
+    res_inv = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_real.csv", inv_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(inv_map)}
+    )
+    assert res_inv.status_code == 200
+    assert res_inv.json().get("demo_data_removed") is True
+    assert {p["product_id"] for p in client.get("/api/products").json()} == {"REAL-INV-1"}
+
+
+
 

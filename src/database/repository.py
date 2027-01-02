@@ -646,3 +646,14 @@ class Repository:
             session.query(SaleDaily).filter(SaleDaily.shop_id == shop_id).delete(synchronize_session=False)
             session.query(Upload).filter(Upload.shop_id == shop_id).delete(synchronize_session=False)
             session.query(Product).filter(Product.shop_id == shop_id).delete(synchronize_session=False)
+
+    def is_demo_only(self, shop_id: int = 1) -> bool:
+        """Return True if the shop currently holds only synthetic demo upload records."""
+        with get_db_context(self.db_url) as session:
+            uploads = session.query(Upload.file_hash).filter(Upload.shop_id == shop_id).all()
+            if not uploads:
+                return False
+            hashes = [u[0] for u in uploads]
+            has_demo = any(h == "demo_hash" for h in hashes)
+            has_real = any(h != "demo_hash" for h in hashes)
+            return has_demo and not has_real

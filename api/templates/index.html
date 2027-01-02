@@ -87,7 +87,10 @@
                     <i class="fa-solid fa-chart-line text-base"></i>
                 </div>
                 <div class="min-w-0">
-                    <h1 class="font-bold text-sm tracking-tight text-white leading-tight truncate" id="sidebar-shop-name">Kirana & Retail Hub</h1>
+                    <div class="flex items-center justify-between gap-2">
+                        <h1 class="font-bold text-sm tracking-tight text-white leading-tight truncate" id="sidebar-shop-name">Kirana & Retail Hub</h1>
+                        <span id="sidebar-demo-badge" class="hidden shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40">Demo</span>
+                    </div>
                     <p class="text-[11px] text-slate-400 truncate mt-0.5" id="sidebar-shop-type">Grocery & FMCG Retail</p>
                 </div>
             </div>
@@ -183,6 +186,22 @@
 
         <!-- Content Wrapper -->
         <div class="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1600px] w-full mx-auto space-y-6">
+
+            <!-- Demo Data Banner -->
+            <div id="demo-data-banner" class="hidden p-4 rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-50 via-yellow-50/70 to-orange-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                <div class="flex items-center gap-3.5">
+                    <div class="w-10 h-10 shrink-0 rounded-xl bg-amber-500 text-white flex items-center justify-center text-base shadow-sm">
+                        <i class="fa-solid fa-flask"></i>
+                    </div>
+                    <div>
+                        <h4 class="font-bold text-amber-950 text-sm leading-tight">Viewing Sample Demo Data</h4>
+                        <p class="text-xs text-amber-800 mt-0.5">These are synthetic Kirana store records for preview only. Uploading your first real sales or inventory file automatically replaces this demo data so it never mixes with your store's data.</p>
+                    </div>
+                </div>
+                <button type="button" onclick="navigate('upload')" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition shadow-sm whitespace-nowrap self-start sm:self-center">
+                    Upload Your Data &rarr;
+                </button>
+            </div>
 
             <!-- Dynamic Stock Risk Alert Banner -->
             <div id="stock-alert-banner" class="hidden p-4 rounded-2xl border border-rose-200/80 bg-gradient-to-r from-rose-50 via-orange-50/70 to-amber-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
@@ -1437,6 +1456,7 @@
                 const res = await fetch('/api/shop');
                 shopData = await res.json();
                 document.getElementById('sidebar-shop-name').innerText = shopData.shop_name;
+                updateDemoIndicators(Boolean(shopData.is_demo_data));
                 document.getElementById('sidebar-shop-type').innerText = shopData.shop_type;
                 document.getElementById('sidebar-curr-code').innerText = `${shopData.currency_code} (${shopData.currency_symbol})`;
                 document.getElementById('set-shop-name').value = shopData.shop_name;
@@ -1522,6 +1542,13 @@
             setTimeout(resizeVisiblePlots, 60);
         }
 
+        function updateDemoIndicators(isDemo) {
+            const banner = document.getElementById('demo-data-banner');
+            if (banner) banner.classList.toggle('hidden', !isDemo);
+            const badge = document.getElementById('sidebar-demo-badge');
+            if (badge) badge.classList.toggle('hidden', !isDemo);
+        }
+
         // ---------------- DASHBOARD ----------------
         function updateAlertBadges(alerts) {
             const totalAlerts = alerts ? ((alerts.stock_risk || 0) + (alerts.reorder_review || 0)) : 0;
@@ -1558,6 +1585,7 @@
                 if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`);
                 const data = await res.json();
                 dashboardData = data;
+                if (typeof data.is_demo_data === 'boolean') updateDemoIndicators(data.is_demo_data);
 
                 const cur = (data.shop && data.shop.currency_symbol) || shopData.currency_symbol || '₹';
                 const emptyState = document.getElementById('dash-empty-state');
@@ -2770,7 +2798,12 @@
                     throw new Error(err.detail || `Server error (${res.status})`);
                 }
                 const data = await res.json();
-                showToast(`Upload complete! Cleaned ${data.rows_cleaned ?? data.products_count} record(s).`, 'success', 4500);
+                const msg = data.demo_data_removed
+                    ? `Sample demo data removed and replaced with ${data.rows_cleaned ?? data.products_count} real record(s)!`
+                    : `Upload complete! Cleaned ${data.rows_cleaned ?? data.products_count} record(s).`;
+                showToast(msg, 'success', 5000);
+                if (data.demo_data_removed) updateDemoIndicators(false);
+                fetchShopInfo();
                 // Preserve just-uploaded audit report so the Quality tab shows it immediately
                 lastUploadedQuality = {
                     has_report: true,

@@ -293,6 +293,7 @@ def get_shop_info():
             "default_safety_stock_method": "variability",
             "default_replenishment_buffer_pct": 0.20
         }
+    shop["is_demo_data"] = repo.is_demo_only(1)
     return shop
 
 
@@ -345,10 +346,14 @@ def get_dashboard_data(
     shop = repo.get_shop(1) or {}
     cur = shop.get("currency_symbol", "₹")
 
+    is_demo = repo.is_demo_only(1)
+    shop["is_demo_data"] = is_demo
+
     sales_df = repo.get_daily_sales_df(1)
     if sales_df.empty:
         return {
             "has_data": False,
+            "is_demo_data": is_demo,
             "shop": shop,
             "alerts": {"stock_risk": 0, "reorder_review": 0, "total_items": 0}
         }
@@ -418,6 +423,7 @@ def get_dashboard_data(
 
     return _sanitize_for_json({
         "has_data": True,
+        "is_demo_data": is_demo,
         "shop": shop,
         "kpis": kpis,
         "growth_pct": growth_pct,
@@ -984,6 +990,12 @@ async def process_upload(
                 )
             df_daily = aggregate_daily_sales(cleaned_df, shop_id=1, fill_gaps_with_zeros=True)
 
+            # Never mix synthetic demo data with real user uploads
+            demo_data_removed = False
+            if repo.is_demo_only(1):
+                repo.clear_all_data(1)
+                demo_data_removed = True
+
             def _has_raw_val(val) -> bool:
                 if val is None or (isinstance(val, float) and pd.isna(val)):
                     return False
@@ -1038,6 +1050,7 @@ async def process_upload(
                 "rows_cleaned": len(cleaned_df),
                 "daily_records_saved": rows_saved,
                 "products_count": len(prods_to_upsert),
+                "demo_data_removed": demo_data_removed,
                 "quality_report": quality_report
             })
         else:
@@ -1047,6 +1060,12 @@ async def process_upload(
                     status_code=400,
                     detail="No valid inventory rows remained after data cleaning. Please verify your column mappings."
                 )
+
+            # Never mix synthetic demo data with real user uploads
+            demo_data_removed = False
+            if repo.is_demo_only(1):
+                repo.clear_all_data(1)
+                demo_data_removed = True
 
             def _has_raw_val(val) -> bool:
                 if val is None:
@@ -1119,6 +1138,7 @@ async def process_upload(
                 "file_name": file.filename,
                 "upload_type": "inventory",
                 "products_count": len(snapshots),
+                "demo_data_removed": demo_data_removed,
                 "quality_report": inv_report
             })
     except HTTPException:
