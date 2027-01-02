@@ -250,12 +250,23 @@ class DataCleaner:
 
         # 4. Check for duplicates
         dup_subset = ["date", "product_id", "quantity", "revenue"]
+        flagged_dup_mask = pd.Series(False, index=df.index)
         if txn_id_col and txn_id_col in df.columns:
             dup_subset = [txn_id_col] + dup_subset
-        duplicate_records = int(df.duplicated(subset=dup_subset).sum())
-        if duplicate_records > 0:
-            self.actions_taken.append(f"Identified {duplicate_records} exact duplicate transaction rows (kept first occurrence).")
-            df = df.drop_duplicates(subset=dup_subset, keep="first")
+            duplicate_records = int(df.duplicated(subset=dup_subset).sum())
+            if duplicate_records > 0:
+                self.actions_taken.append(
+                    f"Identified {duplicate_records} duplicate transaction rows sharing the same transaction ID (kept first occurrence)."
+                )
+                df = df.drop_duplicates(subset=dup_subset, keep="first")
+                flagged_dup_mask = pd.Series(False, index=df.index)
+        else:
+            flagged_dup_mask = df.duplicated(subset=dup_subset, keep="first")
+            duplicate_records = int(flagged_dup_mask.sum())
+            if duplicate_records > 0:
+                self.actions_taken.append(
+                    f"Flagged {duplicate_records} identical row(s) without a transaction ID (retained all rows to avoid dropping separate sales)."
+                )
 
         # 5. Check negative values
         neg_qty_mask = df["quantity"] < 0
@@ -288,7 +299,7 @@ class DataCleaner:
         if not allow_returns:
             accepted_mask = accepted_mask & (~neg_qty_mask)
 
-        flagged_mask = (~accepted_mask) | (neg_qty_mask & allow_returns)
+        flagged_mask = (~accepted_mask) | (neg_qty_mask & allow_returns) | flagged_dup_mask
         flagged_count = int(flagged_mask.sum())
         excluded_count = int((~accepted_mask).sum())
 

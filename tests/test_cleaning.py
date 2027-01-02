@@ -176,3 +176,19 @@ def test_clean_dates_format_override_mdy_and_iso():
     assert "P1" not in by_pid_iso
     assert report_iso["invalid_dates"] == 1
 
+
+def test_identical_rows_without_txn_id_kept_and_flagged():
+    df_raw = pd.DataFrame([
+        {"Date": "2026-10-01", "Product": "P1", "Quantity": 5, "Price": 20.0, "Revenue": 100.0},
+        {"Date": "2026-10-01", "Product": "P1", "Quantity": 5, "Price": 20.0, "Revenue": 100.0},
+    ])
+    mapping = {"date": "Date", "product_id": "Product", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw)
+
+    assert len(clean_df) == 2
+    assert clean_df["quantity"].sum() == 10.0
+    assert report["duplicate_records"] == 1
+    assert report["flagged_rows"] >= 1
+
+
