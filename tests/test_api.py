@@ -463,6 +463,7 @@ def test_add_product_zero_initial_stock_creates_snapshot(client):
 
 
 def test_upload_sales_respects_dayfirst_and_date_format_override(client):
+    client.post("/api/data/clear")
     csv_content = (
         b"Date,Product_ID,Product_Name,Quantity,Unit_Price,Revenue\n"
         b"01/02/2026,DATE-SKU-1,Date Item,2,10,20\n"
