@@ -18,6 +18,21 @@ def normalize_col_name(col: str) -> str:
     return clean
 
 
+def _has_whole_word_match(norm_col: str, norm_cand: str) -> bool:
+    """Return True if norm_cand appears as a contiguous whole-word token sequence inside norm_col."""
+    if len(norm_cand) <= 2 or len(norm_col) <= 2:
+        return False
+    col_tokens = [t for t in norm_col.split("_") if t]
+    cand_tokens = [t for t in norm_cand.split("_") if t]
+    if not col_tokens or not cand_tokens or len(cand_tokens) > len(col_tokens):
+        return False
+    width = len(cand_tokens)
+    for i in range(len(col_tokens) - width + 1):
+        if col_tokens[i:i + width] == cand_tokens:
+            return True
+    return False
+
+
 def auto_detect_columns(actual_columns: List[str]) -> Dict[str, Optional[str]]:
     """
     Match uploaded column names to standard schema targets.
@@ -42,7 +57,7 @@ def auto_detect_columns(actual_columns: List[str]) -> Dict[str, Optional[str]]:
                 used_actual_cols.add(orig_col)
                 break
 
-    # Pass 2: Substring / keyword matches for unmapped targets
+    # Pass 2: Whole-word / token-phrase matches for unmapped targets
     for target, synonyms in STANDARD_COLUMNS.items():
         if mapped[target] is not None:
             continue
@@ -53,7 +68,7 @@ def auto_detect_columns(actual_columns: List[str]) -> Dict[str, Optional[str]]:
             if orig_col in used_actual_cols:
                 continue
             for cand in normalized_candidates:
-                if len(norm_col) > 2 and len(cand) > 2 and (cand in norm_col or norm_col in cand):
+                if _has_whole_word_match(norm_col, cand):
                     mapped[target] = orig_col
                     used_actual_cols.add(orig_col)
                     break

@@ -85,31 +85,50 @@ class Repository:
 
             for item in products_data:
                 pid = str(item["product_id"])
+                raw_name = item.get("product_name")
+                clean_name = None if (raw_name is None or pd.isna(raw_name) or str(raw_name).strip().lower() in ("", "nan", "none", "null")) else str(raw_name).strip()
+                raw_cat = item.get("category")
+                clean_cat = None if (raw_cat is None or pd.isna(raw_cat) or str(raw_cat).strip().lower() in ("", "nan", "none", "null")) else str(raw_cat).strip()
+
                 if pid in existing_map:
                     existing = existing_map[pid]
-                    existing.product_name = item.get("product_name", existing.product_name)
-                    existing.category = item.get("category", existing.category)
-                    if "unit_price" in item and item["unit_price"] is not None and float(item["unit_price"]) > 0:
-                        existing.unit_price = float(item["unit_price"])
+                    if clean_name is not None:
+                        existing.product_name = clean_name
+                    if clean_cat is not None:
+                        existing.category = clean_cat
+                    if "unit_price" in item and item["unit_price"] is not None:
+                        price_val = pd.to_numeric(item["unit_price"], errors="coerce")
+                        if pd.notna(price_val) and float(price_val) > 0:
+                            existing.unit_price = float(price_val)
                     if "lead_time_days" in item and item["lead_time_days"] is not None:
-                        existing.lead_time_days = int(item["lead_time_days"])
+                        lt_val = pd.to_numeric(item["lead_time_days"], errors="coerce")
+                        if pd.notna(lt_val):
+                            existing.lead_time_days = max(1, int(lt_val))
                     if "minimum_order_quantity" in item and item["minimum_order_quantity"] is not None:
-                        existing.minimum_order_quantity = float(item["minimum_order_quantity"])
+                        moq_val = pd.to_numeric(item["minimum_order_quantity"], errors="coerce")
+                        if pd.notna(moq_val):
+                            existing.minimum_order_quantity = max(1.0, float(moq_val))
                     if "case_pack_size" in item and item["case_pack_size"] is not None:
-                        existing.case_pack_size = float(item["case_pack_size"])
+                        pack_val = pd.to_numeric(item["case_pack_size"], errors="coerce")
+                        if pd.notna(pack_val):
+                            existing.case_pack_size = max(1.0, float(pack_val))
                     if "is_active" in item and item["is_active"] is not None:
                         existing.is_active = bool(item["is_active"])
                 else:
+                    price_val = pd.to_numeric(item.get("unit_price", 0.0), errors="coerce")
+                    lt_val = pd.to_numeric(item.get("lead_time_days", 7), errors="coerce")
+                    moq_val = pd.to_numeric(item.get("minimum_order_quantity", 1.0), errors="coerce")
+                    pack_val = pd.to_numeric(item.get("case_pack_size", 1.0), errors="coerce")
                     new_prod = Product(
                         product_id=pid,
                         shop_id=shop_id,
                         sku=item.get("sku", pid),
-                        product_name=item.get("product_name", pid),
-                        category=item.get("category", "General"),
-                        unit_price=float(item.get("unit_price", 0.0)),
-                        lead_time_days=int(item.get("lead_time_days", 7)),
-                        minimum_order_quantity=float(item.get("minimum_order_quantity", 1.0)),
-                        case_pack_size=float(item.get("case_pack_size", 1.0)),
+                        product_name=clean_name if clean_name is not None else pid,
+                        category=clean_cat if clean_cat is not None else "General",
+                        unit_price=float(price_val) if pd.notna(price_val) and float(price_val) >= 0 else 0.0,
+                        lead_time_days=max(1, int(lt_val)) if pd.notna(lt_val) else 7,
+                        minimum_order_quantity=max(1.0, float(moq_val)) if pd.notna(moq_val) else 1.0,
+                        case_pack_size=max(1.0, float(pack_val)) if pd.notna(pack_val) else 1.0,
                         is_active=bool(item.get("is_active", True))
                     )
                     session.add(new_prod)
@@ -269,6 +288,8 @@ class Repository:
             existing_map = {(r.product_id, r.sale_date): r for r in existing_records}
             count = 0
 
+            has_gap_flag = "is_gap_filled" in df_daily.columns
+
             for _, row in df_daily.iterrows():
                 dt = pd.to_datetime(row["sale_date"]).date()
                 pid = str(row["product_id"])
@@ -276,9 +297,12 @@ class Repository:
                 rev_val = pd.to_numeric(row["revenue"], errors="coerce")
                 qty = 0.0 if (pd.isna(qty_val) or qty_val == float("inf") or qty_val == float("-inf")) else max(0.0, float(qty_val))
                 rev = 0.0 if (pd.isna(rev_val) or rev_val == float("inf") or rev_val == float("-inf")) else max(0.0, float(rev_val))
+                is_gap = bool(row["is_gap_filled"]) if has_gap_flag and pd.notna(row["is_gap_filled"]) else False
                 key = (pid, dt)
 
                 if key in existing_map:
+                    if is_gap:
+                        continue
                     rec = existing_map[key]
                     rec.quantity_sold = qty
                     rec.revenue = rev
@@ -622,3 +646,14 @@ class Repository:
             session.query(SaleDaily).filter(SaleDaily.shop_id == shop_id).delete(synchronize_session=False)
             session.query(Upload).filter(Upload.shop_id == shop_id).delete(synchronize_session=False)
             session.query(Product).filter(Product.shop_id == shop_id).delete(synchronize_session=False)
+
+    def is_demo_only(self, shop_id: int = 1) -> bool:
+        """Return True if the shop currently holds only synthetic demo upload records."""
+        with get_db_context(self.db_url) as session:
+            uploads = session.query(Upload.file_hash).filter(Upload.shop_id == shop_id).all()
+            if not uploads:
+                return False
+            hashes = [u[0] for u in uploads]
+            has_demo = any(h == "demo_hash" for h in hashes)
+            has_real = any(h != "demo_hash" for h in hashes)
+            return has_demo and not has_real

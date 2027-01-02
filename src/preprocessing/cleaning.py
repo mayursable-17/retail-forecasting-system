@@ -3,21 +3,149 @@ Data Cleaning & Quality Pipeline.
 Validates, cleans, and audits raw retail records according to Module 4 specifications.
 """
 
+import re
+from datetime import date as _date, datetime as _datetime
 from typing import Dict, List, Any, Tuple, Optional
 import numpy as np
 import pandas as pd
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T\s].*)?$")
+_SLASH_DASH_DATE_RE = re.compile(r"^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?:\s.*)?$")
+_CURRENCY_PREFIX_RE = re.compile(r"^(?:[₹$€£]|(?:rs|inr|re)\.?(?=\s|\d|[+-]))\s*", re.IGNORECASE)
+_CURRENCY_SUFFIX_RE = re.compile(r"\s*(?:/-|[₹$€£]|(?:rs|inr|re)\.?)$", re.IGNORECASE)
+_FORMATTED_NUM_RE = re.compile(r"^[+-]?(?:(?:\d{1,3}(?:,\d{2,3})+)|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+
+
+def _parse_numeric_value(val: Any) -> float:
+    """Parse formatted numbers and Indian currency strings such as '1,200', '₹10', 'Rs. 1,25,000'."""
+    if val is None or isinstance(val, bool):
+        return np.nan
+    if isinstance(val, (int, float, np.integer, np.floating)):
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return np.nan
+
+    # Extract optional leading sign before or after currency prefix (e.g., '-₹10', '₹-10', '-Rs. 100')
+    sign = ""
+    if s[0] in ("+", "-"):
+        sign = s[0]
+        s = s[1:].strip()
+
+    s = _CURRENCY_PREFIX_RE.sub("", s).strip()
+    if not sign and s and s[0] in ("+", "-"):
+        sign = s[0]
+        s = s[1:].strip()
+
+    s = _CURRENCY_SUFFIX_RE.sub("", s).strip()
+    if not s:
+        return np.nan
+
+    candidate = f"{sign}{s}"
+    if candidate.lower() in ("inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
+        return float(candidate)
+    if not _FORMATTED_NUM_RE.match(candidate):
+        return np.nan
+    try:
+        return float(candidate.replace(",", ""))
+    except ValueError:
+        return np.nan
+
+
+def _parse_numeric_series(series: pd.Series) -> pd.Series:
+    """Vector-friendly wrapper that handles mixed formatted/currency numeric series."""
+    if pd.api.types.is_numeric_dtype(series):
+        return pd.to_numeric(series, errors="coerce")
+    return series.map(_parse_numeric_value).astype(float)
+
+
+def _normalize_date_format(date_format: Optional[str]) -> str:
+    fmt = str(date_format or "auto").strip().lower()
+    aliases = {
+        "auto": "auto",
+        "dmy": "dmy",
+        "dd/mm/yyyy": "dmy",
+        "dd-mm-yyyy": "dmy",
+        "dayfirst": "dmy",
+        "mdy": "mdy",
+        "mm/dd/yyyy": "mdy",
+        "mm-dd-yyyy": "mdy",
+        "monthfirst": "mdy",
+        "iso": "iso",
+        "yyyy-mm-dd": "iso",
+    }
+    return aliases.get(fmt, "auto")
+
+
+def _parse_dates(series: pd.Series, date_format: str = "auto") -> pd.Series:
+    """
+    Parse dates cleanly across mixed inputs:
+    - Native date/datetime/Timestamp values pass straight through.
+    - 'auto' (default): ISO (YYYY-MM-DD / YYYY/MM/DD) parsed as ISO (dayfirst=False);
+      slash/dash dates (DD/MM/YYYY, DD-MM-YYYY) parsed as day-first (dayfirst=True).
+    - 'dmy': day-first for slash/dash dates (ISO still parsed as ISO).
+    - 'mdy': month-first for slash/dash dates (ISO still parsed as ISO).
+    - 'iso': only ISO-shaped strings (and native date objects) are accepted.
+    """
+    mode = _normalize_date_format(date_format)
+    result = pd.Series(pd.NaT, index=series.index, dtype="datetime64[ns]")
+
+    non_null_mask = series.notnull()
+    if not non_null_mask.any():
+        return result
+
+    iso_indices = []
+    delim_indices = []
+    other_indices = []
+    native_indices = []
+
+    for idx, val in series[non_null_mask].items():
+        if isinstance(val, (pd.Timestamp, _datetime, _date, np.datetime64)):
+            native_indices.append(idx)
+            continue
+        s = str(val).strip()
+        if not s:
+            continue
+        if _ISO_DATE_RE.match(s):
+            iso_indices.append(idx)
+        elif _SLASH_DASH_DATE_RE.match(s):
+            delim_indices.append(idx)
+        else:
+            other_indices.append(idx)
+
+    if native_indices:
+        result.loc[native_indices] = pd.to_datetime(series.loc[native_indices], errors="coerce")
+
+    if iso_indices:
+        iso_vals = series.loc[iso_indices].astype(str).str.strip()
+        result.loc[iso_indices] = pd.to_datetime(iso_vals, errors="coerce", format="mixed", dayfirst=False)
+
+    if delim_indices and mode != "iso":
+        delim_vals = series.loc[delim_indices].astype(str).str.strip()
+        dayfirst = mode in ("auto", "dmy")
+        result.loc[delim_indices] = pd.to_datetime(delim_vals, errors="coerce", format="mixed", dayfirst=dayfirst)
+
+    if other_indices and mode != "iso":
+        other_vals = series.loc[other_indices].astype(str).str.strip()
+        dayfirst = mode in ("auto", "dmy")
+        result.loc[other_indices] = pd.to_datetime(other_vals, errors="coerce", format="mixed", dayfirst=dayfirst)
+
+    return result
+
+
 class DataCleaner:
-    def __init__(self, mapping: Dict[str, Optional[str]]):
+    def __init__(self, mapping: Dict[str, Optional[str]], date_format: str = "auto"):
         self.mapping = mapping
+        self.date_format = _normalize_date_format(date_format)
         self.actions_taken: List[str] = []
         self.quality_report: Dict[str, Any] = {}
 
     def clean_sales_data(
         self,
         raw_df: pd.DataFrame,
-        allow_returns: bool = True
+        allow_returns: bool = True,
+        date_format: Optional[str] = None
     ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
         """
         Clean raw sales dataframe using user-confirmed column mappings.
@@ -77,17 +205,10 @@ class DataCleaner:
 
         # 1. Date Validation & Parsing
         if "date" in df.columns:
+            effective_date_format = _normalize_date_format(date_format if date_format is not None else self.date_format)
             df["date"] = df["date"].replace(r"^\s*$", np.nan, regex=True)
             missing_dates = int(df["date"].isnull().sum())
-            parsed_dates = pd.to_datetime(df["date"], errors="coerce")
-            # Fallback to mixed format parsing if non-empty values failed uniform inference
-            failed_mask = parsed_dates.isnull() & df["date"].notnull()
-            if failed_mask.any():
-                try:
-                    parsed_mixed = pd.to_datetime(df.loc[failed_mask, "date"], errors="coerce", format="mixed")
-                    parsed_dates.loc[failed_mask] = parsed_mixed
-                except (TypeError, ValueError):
-                    pass
+            parsed_dates = _parse_dates(df["date"], date_format=effective_date_format)
             invalid_dates = int(parsed_dates.isnull().sum() - missing_dates)
             if invalid_dates > 0 or missing_dates > 0:
                 self.actions_taken.append(
@@ -126,17 +247,17 @@ class DataCleaner:
 
         # 3. Numeric conversions for Quantity, Unit Price, Revenue
         if "quantity" in df.columns:
-            df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+            df["quantity"] = _parse_numeric_series(df["quantity"])
         else:
             df["quantity"] = np.nan
 
         if "unit_price" in df.columns:
-            df["unit_price"] = pd.to_numeric(df["unit_price"], errors="coerce")
+            df["unit_price"] = _parse_numeric_series(df["unit_price"])
         else:
             df["unit_price"] = np.nan
 
         if "revenue" in df.columns:
-            df["revenue"] = pd.to_numeric(df["revenue"], errors="coerce")
+            df["revenue"] = _parse_numeric_series(df["revenue"])
         else:
             df["revenue"] = np.nan
 
@@ -175,12 +296,23 @@ class DataCleaner:
 
         # 4. Check for duplicates
         dup_subset = ["date", "product_id", "quantity", "revenue"]
+        flagged_dup_mask = pd.Series(False, index=df.index)
         if txn_id_col and txn_id_col in df.columns:
             dup_subset = [txn_id_col] + dup_subset
-        duplicate_records = int(df.duplicated(subset=dup_subset).sum())
-        if duplicate_records > 0:
-            self.actions_taken.append(f"Identified {duplicate_records} exact duplicate transaction rows (kept first occurrence).")
-            df = df.drop_duplicates(subset=dup_subset, keep="first")
+            duplicate_records = int(df.duplicated(subset=dup_subset).sum())
+            if duplicate_records > 0:
+                self.actions_taken.append(
+                    f"Identified {duplicate_records} duplicate transaction rows sharing the same transaction ID (kept first occurrence)."
+                )
+                df = df.drop_duplicates(subset=dup_subset, keep="first")
+                flagged_dup_mask = pd.Series(False, index=df.index)
+        else:
+            flagged_dup_mask = df.duplicated(subset=dup_subset, keep="first")
+            duplicate_records = int(flagged_dup_mask.sum())
+            if duplicate_records > 0:
+                self.actions_taken.append(
+                    f"Flagged {duplicate_records} identical row(s) without a transaction ID (retained all rows to avoid dropping separate sales)."
+                )
 
         # 5. Check negative values
         neg_qty_mask = df["quantity"] < 0
@@ -213,7 +345,7 @@ class DataCleaner:
         if not allow_returns:
             accepted_mask = accepted_mask & (~neg_qty_mask)
 
-        flagged_mask = (~accepted_mask) | (neg_qty_mask & allow_returns)
+        flagged_mask = (~accepted_mask) | (neg_qty_mask & allow_returns) | flagged_dup_mask
         flagged_count = int(flagged_mask.sum())
         excluded_count = int((~accepted_mask).sum())
 
@@ -278,9 +410,9 @@ class DataCleaner:
             df["category"] = df["category"].fillna("General").astype(str).str.strip()
             df.loc[df["category"].isin(["nan", "None", "", "null", "N/A"]), "category"] = "General"
 
-        # Numerics (sanitize inf/-inf and NaN)
+        # Numerics (sanitize inf/-inf and NaN, accept commas and currency prefixes)
         def _clean_num(series, fill_val, lower=None):
-            s = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(fill_val)
+            s = _parse_numeric_series(series).replace([np.inf, -np.inf], np.nan).fillna(fill_val)
             if lower is not None:
                 s = s.clip(lower=lower)
             return s

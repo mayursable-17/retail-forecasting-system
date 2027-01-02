@@ -460,3 +460,216 @@ def test_add_product_zero_initial_stock_creates_snapshot(client):
     match = [s for s in snaps if s["product_id"] == "ZERO-STK-1"]
     assert len(match) == 1
     assert match[0]["on_hand_qty"] == 0.0
+
+
+def test_upload_sales_respects_dayfirst_and_date_format_override(client):
+    client.post("/api/data/clear")
+    csv_content = (
+        b"Date,Product_ID,Product_Name,Quantity,Unit_Price,Revenue\n"
+        b"01/02/2026,DATE-SKU-1,Date Item,2,10,20\n"
+    )
+    mapping = {
+        "date": "Date", "product_id": "Product_ID", "product_name": "Product_Name",
+        "quantity": "Quantity", "unit_price": "Unit_Price", "revenue": "Revenue"
+    }
+    res_auto = client.post(
+        "/api/upload/process",
+        files={"file": ("dmy.csv", csv_content, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(mapping)}
+    )
+    assert res_auto.status_code == 200
+    dash = client.get("/api/dashboard").json()
+    assert dash["date_bounds"]["min_date"] == "2026-02-01"
+    assert dash["date_bounds"]["max_date"] == "2026-02-01"
+
+    client.post("/api/data/clear")
+    res_mdy = client.post(
+        "/api/upload/process",
+        files={"file": ("mdy.csv", csv_content, "text/csv")},
+        data={
+            "dataset_type": "sales",
+            "allow_returns": "true",
+            "mapping_json": json.dumps(mapping),
+            "date_format": "mdy"
+        }
+    )
+    assert res_mdy.status_code == 200
+    dash_mdy = client.get("/api/dashboard").json()
+    assert dash_mdy["date_bounds"]["min_date"] == "2026-01-02"
+    assert dash_mdy["date_bounds"]["max_date"] == "2026-01-02"
+
+
+def test_uploads_preserve_existing_product_metadata(client):
+    client.post("/api/data/clear")
+    client.post("/api/products/add", json={
+        "product_id": "META-1",
+        "product_name": "Organic Toor Dal 1kg",
+        "category": "Pulses",
+        "unit_price": 180.0,
+        "lead_time_days": 14,
+        "minimum_order_quantity": 20.0,
+        "case_pack_size": 10.0,
+        "initial_stock": 50.0
+    })
+
+    # Sales upload with ONLY date, product_id, quantity (no name, category, price, lead time, moq, case pack)
+    sales_csv = b"Date,Product_ID,Quantity\n2026-10-01,META-1,5\n"
+    sales_mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity"}
+    res_sales = client.post(
+        "/api/upload/process",
+        files={"file": ("sales_min.csv", sales_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(sales_mapping)}
+    )
+    assert res_sales.status_code == 200
+
+    p = [x for x in client.get("/api/products").json() if x["product_id"] == "META-1"][0]
+    assert p["product_name"] == "Organic Toor Dal 1kg"
+    assert p["category"] == "Pulses"
+    assert p["unit_price"] == 180.0
+    assert p["lead_time_days"] == 14
+    assert p["minimum_order_quantity"] == 20.0
+    assert p["case_pack_size"] == 10.0
+
+    # Inventory upload with ONLY product_id and stock (no name, category, lead_time, moq, case_pack)
+    inv_csv = b"Product_ID,Stock\nMETA-1,35\n"
+    inv_mapping = {"product_id": "Product_ID", "stock": "Stock"}
+    res_inv = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_min.csv", inv_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(inv_mapping)}
+    )
+    assert res_inv.status_code == 200
+
+    p2 = [x for x in client.get("/api/products").json() if x["product_id"] == "META-1"][0]
+    assert p2["product_name"] == "Organic Toor Dal 1kg"
+    assert p2["category"] == "Pulses"
+    assert p2["unit_price"] == 180.0
+    assert p2["lead_time_days"] == 14
+    assert p2["minimum_order_quantity"] == 20.0
+    assert p2["case_pack_size"] == 10.0
+
+    snap = [s for s in client.get("/api/inventory/snapshots").json() if s["product_id"] == "META-1"][0]
+    assert snap["on_hand_qty"] == 35.0
+    assert snap["lead_time_days"] == 14
+
+    # Inventory upload with mapped columns that have blank cells for META-1
+    inv_blank_csv = b"Product_ID,Product_Name,Category,Stock,Lead_Time,MOQ,Case_Pack\nMETA-1,,,30,,,\n"
+    inv_full_mapping = {
+        "product_id": "Product_ID", "product_name": "Product_Name", "category": "Category",
+        "stock": "Stock", "lead_time": "Lead_Time", "min_order_qty": "MOQ", "case_pack": "Case_Pack"
+    }
+    res_inv_blank = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_blanks.csv", inv_blank_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(inv_full_mapping)}
+    )
+    assert res_inv_blank.status_code == 200
+
+    p3 = [x for x in client.get("/api/products").json() if x["product_id"] == "META-1"][0]
+    assert p3["product_name"] == "Organic Toor Dal 1kg"
+    assert p3["category"] == "Pulses"
+    assert p3["lead_time_days"] == 14
+    assert p3["minimum_order_quantity"] == 20.0
+    assert p3["case_pack_size"] == 10.0
+
+
+def test_inventory_snapshot_validation_returns_422(client):
+    invalid_payloads = [
+        {"snapshots": [{}]},  # missing product_id
+        {"snapshots": [{"product_id": "   ", "on_hand_qty": 10}]},  # blank product_id
+        {"snapshots": [{"product_id": "P1", "on_hand_qty": -5}]},  # negative stock
+        {"snapshots": [{"product_id": "P1", "on_order_qty": "abc"}]},  # invalid number
+        {"snapshots": [{"product_id": "P1", "lead_time_days": 0}]},  # invalid lead time
+    ]
+    for payload in invalid_payloads:
+        res = client.post("/api/inventory/snapshot", json=payload)
+        assert res.status_code == 422, f"Expected 422 for {payload}, got {res.status_code}"
+
+
+def test_demo_data_labeled_and_removed_on_first_real_upload(client):
+    assert client.post("/api/demo/seed").status_code == 200
+    assert client.get("/api/shop").json().get("is_demo_data") is True
+    assert client.get("/api/dashboard").json().get("is_demo_data") is True
+    demo_prods = client.get("/api/products").json()
+    assert any(p["product_id"] == "PROD-001" for p in demo_prods)
+
+    # Invalid upload must NOT wipe demo data
+    bad_csv = b"Date,Product_ID,Quantity,Revenue\nBAD_DATE,SKU-BAD,5,50\n"
+    bad_map = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "revenue": "Revenue"}
+    res_bad = client.post(
+        "/api/upload/process",
+        files={"file": ("bad.csv", bad_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(bad_map)}
+    )
+    assert res_bad.status_code == 400
+    assert client.get("/api/dashboard").json().get("is_demo_data") is True
+
+    # First real upload removes demo data completely
+    real_csv = (
+        b"Date,Product_ID,Product_Name,Category,Quantity,Unit_Price,Revenue\n"
+        b"2026-10-01,REAL-1,Real Rice,Grains,10,60,600\n"
+    )
+    real_map = {
+        "date": "Date", "product_id": "Product_ID", "product_name": "Product_Name",
+        "category": "Category", "quantity": "Quantity", "unit_price": "Unit_Price", "revenue": "Revenue"
+    }
+    res_real = client.post(
+        "/api/upload/process",
+        files={"file": ("real1.csv", real_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(real_map)}
+    )
+    assert res_real.status_code == 200
+    assert res_real.json().get("demo_data_removed") is True
+    assert client.get("/api/shop").json().get("is_demo_data") is False
+    assert client.get("/api/dashboard").json().get("is_demo_data") is False
+
+    pids_after_1 = {p["product_id"] for p in client.get("/api/products").json()}
+    assert pids_after_1 == {"REAL-1"}
+
+    # Second real upload keeps REAL-1 and adds REAL-2
+    real_csv_2 = (
+        b"Date,Product_ID,Product_Name,Category,Quantity,Unit_Price,Revenue\n"
+        b"2026-10-02,REAL-2,Real Dal,Pulses,4,120,480\n"
+    )
+    res_real_2 = client.post(
+        "/api/upload/process",
+        files={"file": ("real2.csv", real_csv_2, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(real_map)}
+    )
+    assert res_real_2.status_code == 200
+    assert res_real_2.json().get("demo_data_removed") is False
+    pids_after_2 = {p["product_id"] for p in client.get("/api/products").json()}
+    assert pids_after_2 == {"REAL-1", "REAL-2"}
+
+    # First real inventory upload also removes demo data
+    assert client.post("/api/demo/seed").status_code == 200
+    assert client.get("/api/shop").json().get("is_demo_data") is True
+    inv_csv = b"Product_ID,Product_Name,Stock\nREAL-INV-1,Real Oil,25\n"
+    inv_map = {"product_id": "Product_ID", "product_name": "Product_Name", "stock": "Stock"}
+    res_inv = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_real.csv", inv_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(inv_map)}
+    )
+    assert res_inv.status_code == 200
+    assert res_inv.json().get("demo_data_removed") is True
+    assert {p["product_id"] for p in client.get("/api/products").json()} == {"REAL-INV-1"}
+
+
+def test_devcontainer_uses_uvicorn_not_streamlit():
+    import re
+    from pathlib import Path
+    raw = (Path(__file__).resolve().parent.parent / ".devcontainer" / "devcontainer.json").read_text(encoding="utf-8")
+    stripped = re.sub(r"^\s*//.*$", "", raw, flags=re.MULTILINE)
+    cfg = json.loads(stripped)
+
+    assert "streamlit" not in raw.lower()
+    assert "uvicorn api.index:app" in cfg["postAttachCommand"]["server"]
+    assert 8000 in cfg["forwardPorts"]
+    assert "8000" in cfg["portsAttributes"]
+    assert "api/index.py" in cfg["customizations"]["codespaces"]["openFiles"]
+
+
+
+
+

@@ -84,3 +84,22 @@ def test_column_auto_detection_ignores_short_ambiguous_headers():
     assert mapped["product_id"] == "Product Code"
     assert mapped["quantity"] == "Qty"
     assert mapped["revenue"] == "Amount"
+
+
+def test_column_auto_detection_matches_whole_words_only():
+    cols = ["Date", "SKU", "Discount", "Country", "Postcode", "Corporate", "Account"]
+    mapped = auto_detect_columns(cols)
+    assert mapped["date"] == "Date"
+    assert mapped["product_id"] == "SKU"
+    assert mapped["quantity"] is None
+    assert mapped["unit_price"] is None
+
+    # Legitimate whole-word phrase matches still work
+    cols2 = ["Sale Date", "Item SKU", "Order Count", "Selling Price", "Net Sales Amount"]
+    mapped2 = auto_detect_columns(cols2)
+    assert mapped2["date"] == "Sale Date"
+    assert mapped2["product_id"] == "Item SKU"
+    assert mapped2["quantity"] == "Order Count"
+    assert mapped2["unit_price"] == "Selling Price"
+    assert mapped2["revenue"] == "Net Sales Amount"
+

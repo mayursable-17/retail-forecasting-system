@@ -201,3 +201,80 @@ def test_latest_upload_and_alerts_summary(in_memory_repo):
     alerts = repo.get_stock_alerts_summary(shop_id=1)
     assert isinstance(alerts, dict)
     assert "stock_risk" in alerts
+
+
+def test_reupload_gap_filled_zeros_do_not_overwrite_existing_sales(in_memory_repo):
+    from src.preprocessing.aggregation import aggregate_daily_sales
+
+    repo = in_memory_repo
+    repo.upsert_products(1, [{
+        "product_id": "P1",
+        "product_name": "Atta 5kg",
+        "category": "Groceries",
+        "unit_price": 200.0
+    }])
+
+    # Initial upload has real sales on Oct 1, Oct 2, Oct 3
+    upload_1 = repo.create_upload_record(1, "initial.csv", "h1", "sales", 3, {})
+    initial_df = pd.DataFrame([
+        {"date": "2026-10-01", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": 4.0, "revenue": 800.0},
+        {"date": "2026-10-02", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": 10.0, "revenue": 2000.0},
+        {"date": "2026-10-03", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": 6.0, "revenue": 1200.0},
+    ])
+    repo.save_daily_sales(1, upload_1, aggregate_daily_sales(initial_df, shop_id=1, fill_gaps_with_zeros=True))
+
+    # Partial re-upload has Oct 1 and Oct 3 only -> gap-filler creates synthetic 0 on Oct 2
+    upload_2 = repo.create_upload_record(1, "reupload.csv", "h2", "sales", 2, {})
+    reupload_df = pd.DataFrame([
+        {"date": "2026-10-01", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": 5.0, "revenue": 1000.0},
+        {"date": "2026-10-03", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": 7.0, "revenue": 1400.0},
+    ])
+    repo.save_daily_sales(1, upload_2, aggregate_daily_sales(reupload_df, shop_id=1, fill_gaps_with_zeros=True))
+
+    saved = repo.get_daily_sales_df(1)
+    by_date = {r["sale_date"].date(): (r["quantity_sold"], r["revenue"]) for _, r in saved.iterrows()}
+    assert by_date[date(2026, 10, 1)] == (5.0, 1000.0)
+    assert by_date[date(2026, 10, 2)] == (10.0, 2000.0)  # Must NOT be wiped to 0!
+    assert by_date[date(2026, 10, 3)] == (7.0, 1400.0)
+
+    # An actual observed net-zero day (e.g., 2 sold, 2 returned) MUST overwrite
+    upload_3 = repo.create_upload_record(1, "returns.csv", "h3", "sales", 2, {})
+    net_zero_df = pd.DataFrame([
+        {"date": "2026-10-02", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": 2.0, "revenue": 400.0},
+        {"date": "2026-10-02", "product_id": "P1", "product_name": "Atta 5kg", "category": "Groceries", "quantity": -2.0, "revenue": -400.0},
+    ])
+    repo.save_daily_sales(1, upload_3, aggregate_daily_sales(net_zero_df, shop_id=1, fill_gaps_with_zeros=True))
+    saved_after = repo.get_daily_sales_df(1)
+    by_date_after = {r["sale_date"].date(): (r["quantity_sold"], r["revenue"]) for _, r in saved_after.iterrows()}
+    assert by_date_after[date(2026, 10, 2)] == (0.0, 0.0)
+
+
+def test_upsert_products_preserves_existing_fields_when_absent_or_blank(in_memory_repo):
+    repo = in_memory_repo
+    repo.upsert_products(1, [{
+        "product_id": "KEEP-1",
+        "product_name": "Basmati Gold 5kg",
+        "category": "Staples",
+        "unit_price": 450.0,
+        "lead_time_days": 12,
+        "minimum_order_quantity": 24.0,
+        "case_pack_size": 6.0
+    }])
+
+    # Update with only product_id and blank/None name & category
+    repo.upsert_products(1, [{
+        "product_id": "KEEP-1",
+        "product_name": None,
+        "category": "   ",
+        "unit_price": 0.0,
+    }])
+
+    p = repo.get_products_df(1).iloc[0]
+    assert p["product_name"] == "Basmati Gold 5kg"
+    assert p["category"] == "Staples"
+    assert p["unit_price"] == 450.0
+    assert p["lead_time_days"] == 12
+    assert p["minimum_order_quantity"] == 24.0
+    assert p["case_pack_size"] == 6.0
+
+

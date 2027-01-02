@@ -132,3 +132,98 @@ def test_clean_sales_rejects_infinite_values():
     clean_df, report = cleaner.clean_sales_data(df_raw)
     assert len(clean_df) == 1
     assert report["excluded_rows"] == 1
+
+
+def test_clean_dates_iso_and_dayfirst_default():
+    df_raw = pd.DataFrame([
+        {"Date": "01/02/2026", "Product_ID": "P1", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+        {"Date": "01-02-2026", "Product_ID": "P2", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+        {"Date": "2026-02-01", "Product_ID": "P3", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+        {"Date": "2026-03-04", "Product_ID": "P4", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+        {"Date": "15/02/2026", "Product_ID": "P5", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+    ])
+    mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw)
+
+    assert len(clean_df) == 5
+    by_pid = {row["product_id"]: row["date"].date().isoformat() for _, row in clean_df.iterrows()}
+    assert by_pid["P1"] == "2026-02-01"
+    assert by_pid["P2"] == "2026-02-01"
+    assert by_pid["P3"] == "2026-02-01"
+    assert by_pid["P4"] == "2026-03-04"
+    assert by_pid["P5"] == "2026-02-15"
+    assert report["invalid_dates"] == 0
+
+
+def test_clean_dates_format_override_mdy_and_iso():
+    df_raw = pd.DataFrame([
+        {"Date": "01/02/2026", "Product_ID": "P1", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+        {"Date": "2026-03-04", "Product_ID": "P2", "Quantity": 1, "Price": 10.0, "Revenue": 10.0},
+    ])
+    mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+
+    cleaner_mdy = DataCleaner(mapping, date_format="mdy")
+    df_mdy, _ = cleaner_mdy.clean_sales_data(df_raw)
+    by_pid_mdy = {row["product_id"]: row["date"].date().isoformat() for _, row in df_mdy.iterrows()}
+    assert by_pid_mdy["P1"] == "2026-01-02"
+    assert by_pid_mdy["P2"] == "2026-03-04"
+
+    cleaner_iso = DataCleaner(mapping)
+    df_iso, report_iso = cleaner_iso.clean_sales_data(df_raw, date_format="iso")
+    by_pid_iso = {row["product_id"]: row["date"].date().isoformat() for _, row in df_iso.iterrows()}
+    assert by_pid_iso["P2"] == "2026-03-04"
+    assert "P1" not in by_pid_iso
+    assert report_iso["invalid_dates"] == 1
+
+
+def test_identical_rows_without_txn_id_kept_and_flagged():
+    df_raw = pd.DataFrame([
+        {"Date": "2026-10-01", "Product": "P1", "Quantity": 5, "Price": 20.0, "Revenue": 100.0},
+        {"Date": "2026-10-01", "Product": "P1", "Quantity": 5, "Price": 20.0, "Revenue": 100.0},
+    ])
+    mapping = {"date": "Date", "product_id": "Product", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw)
+
+    assert len(clean_df) == 2
+    assert clean_df["quantity"].sum() == 10.0
+    assert report["duplicate_records"] == 1
+    assert report["flagged_rows"] >= 1
+
+
+def test_clean_sales_parses_commas_and_indian_currency_numbers():
+    df_raw = pd.DataFrame([
+        {"Date": "2026-10-01", "Product_ID": "P1", "Quantity": "1,200", "Price": "₹10", "Revenue": "Rs. 12,000"},
+        {"Date": "2026-10-02", "Product_ID": "P2", "Quantity": "5", "Price": "Rs. 25,000", "Revenue": "Rs. 1,25,000"},
+        {"Date": "2026-10-03", "Product_ID": "P3", "Quantity": "-2", "Price": "INR 500/-", "Revenue": "-₹1,000"},
+        {"Date": "2026-10-04", "Product_ID": "P4", "Quantity": "12abc", "Price": "₹10", "Revenue": ""},
+    ])
+    mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw, allow_returns=True)
+
+    assert len(clean_df) == 3
+    by_pid = {r["product_id"]: (r["quantity"], r["unit_price"], r["revenue"]) for _, r in clean_df.iterrows()}
+    assert by_pid["P1"] == (1200.0, 10.0, 12000.0)
+    assert by_pid["P2"] == (5.0, 25000.0, 125000.0)
+    assert by_pid["P3"] == (-2.0, 500.0, -1000.0)
+    assert report["excluded_rows"] == 1
+
+
+def test_clean_inventory_parses_commas_in_numbers():
+    df_raw = pd.DataFrame([
+        {"Product_ID": "P1", "Stock": "1,200", "On_Order": "2,500", "Lead_Time": "7", "MOQ": "1,000", "Case_Pack": "12"},
+    ])
+    mapping = {
+        "product_id": "Product_ID", "stock": "Stock", "on_order": "On_Order",
+        "lead_time": "Lead_Time", "min_order_qty": "MOQ", "case_pack": "Case_Pack"
+    }
+    cleaner = DataCleaner(mapping)
+    clean_df, _ = cleaner.clean_inventory_data(df_raw)
+    assert clean_df.iloc[0]["stock"] == 1200.0
+    assert clean_df.iloc[0]["on_order"] == 2500.0
+    assert clean_df.iloc[0]["min_order_qty"] == 1000.0
+
+
+
