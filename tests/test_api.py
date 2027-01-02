@@ -656,5 +656,20 @@ def test_demo_data_labeled_and_removed_on_first_real_upload(client):
     assert {p["product_id"] for p in client.get("/api/products").json()} == {"REAL-INV-1"}
 
 
+def test_devcontainer_uses_uvicorn_not_streamlit():
+    import re
+    from pathlib import Path
+    raw = (Path(__file__).resolve().parent.parent / ".devcontainer" / "devcontainer.json").read_text(encoding="utf-8")
+    stripped = re.sub(r"^\s*//.*$", "", raw, flags=re.MULTILINE)
+    cfg = json.loads(stripped)
+
+    assert "streamlit" not in raw.lower()
+    assert "uvicorn api.index:app" in cfg["postAttachCommand"]["server"]
+    assert 8000 in cfg["forwardPorts"]
+    assert "8000" in cfg["portsAttributes"]
+    assert "api/index.py" in cfg["customizations"]["codespaces"]["openFiles"]
+
+
+
 
 
