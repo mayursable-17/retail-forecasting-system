@@ -34,17 +34,36 @@ def generate_mode_a_recommendations(
     } if not products_df.empty else {}
 
     for pid, group in forecast_results_df.groupby("product_id"):
-        # Slice group to planning period
-        group_sorted = group.sort_values(by="forecast_date").head(planning_period_days)
-        gross_forecast = float(group_sorted["predicted_demand"].sum())
+        group_sorted = group.sort_values(by="forecast_date")
+        available_days = len(group_sorted)
+
+        if available_days >= planning_period_days:
+            sliced = group_sorted.head(planning_period_days)
+            gross_forecast = float(sliced["predicted_demand"].sum())
+            demand_desc = f"Forecasted demand is {gross_forecast:.1f} units over {planning_period_days} days."
+        elif available_days > 0:
+            extra_days = planning_period_days - available_days
+            base_sum = float(group_sorted["predicted_demand"].sum())
+            mean_daily = base_sum / available_days
+            extrapolated_qty = mean_daily * extra_days
+            gross_forecast = base_sum + extrapolated_qty
+            demand_desc = (
+                f"Forecasted demand is {gross_forecast:.1f} units over {planning_period_days} days "
+                f"({base_sum:.1f} units from {available_days} forecast day(s) plus "
+                f"{extrapolated_qty:.1f} units extrapolated for {extra_days} additional day(s) at avg {mean_daily:.1f} units/day)."
+            )
+        else:
+            gross_forecast = 0.0
+            demand_desc = "No forecast days available to sum."
+
         buffer_qty = float(np.ceil(gross_forecast * replenishment_buffer_pct))
         estimated_requirement = float(np.ceil(gross_forecast + buffer_qty))
 
-        pname = group_sorted["product_name"].iloc[0] if "product_name" in group_sorted else prod_meta.get(pid, {}).get("product_name", pid)
-        cat = group_sorted["category"].iloc[0] if "category" in group_sorted else prod_meta.get(pid, {}).get("category", "General")
+        pname = group_sorted["product_name"].iloc[0] if (available_days > 0 and "product_name" in group_sorted) else prod_meta.get(pid, {}).get("product_name", pid)
+        cat = group_sorted["category"].iloc[0] if (available_days > 0 and "category" in group_sorted) else prod_meta.get(pid, {}).get("category", "General")
 
         explanation = (
-            f"Mode A (Sales Only): Forecasted demand is {gross_forecast:.1f} units over {planning_period_days} days. "
+            f"Mode A (Sales Only): {demand_desc} "
             f"With a {int(replenishment_buffer_pct*100)}% replenishment buffer (+{buffer_qty:.1f} units), "
             f"estimated requirement is {estimated_requirement:.1f} units. "
             "NOTE: Actual on-hand inventory and incoming purchase orders are unknown. "

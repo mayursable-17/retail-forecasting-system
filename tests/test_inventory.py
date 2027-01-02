@@ -151,3 +151,31 @@ def test_mode_b_handles_nan_inventory_metadata():
     assert len(recs) == 1
     assert recs[0]["suggested_qty"] >= 0.0
     assert recs[0]["risk_status"] in ["Stock Risk", "Reorder Review", "Adequate Stock"]
+
+
+def test_mode_a_extends_forecast_when_planning_period_exceeds_horizon():
+    # Only 7 forecast days available (10 units/day = 70 total), planning period = 15 days
+    forecast_df = pd.DataFrame([
+        {"forecast_date": f"2026-11-0{i}", "product_id": "P1", "product_name": "Item A", "category": "General", "predicted_demand": 10.0}
+        for i in range(1, 8)
+    ])
+    prods_df = pd.DataFrame([{"product_id": "P1", "product_name": "Item A", "category": "General"}])
+
+    recs = generate_mode_a_recommendations(
+        forecast_results_df=forecast_df,
+        products_df=prods_df,
+        planning_period_days=15,
+        replenishment_buffer_pct=0.20
+    )
+
+    assert len(recs) == 1
+    r = recs[0]
+    # Extended forecast: 70.0 (7 days) + 80.0 (8 extrapolated days at 10.0/day) = 150.0
+    assert r["expected_lead_time_demand"] == 150.0
+    # Buffer: ceil(150.0 * 0.20) = 30.0 -> Total = 180.0
+    assert r["safety_stock"] == 30.0
+    assert r["suggested_qty"] == 180.0
+    assert "7 forecast day" in r["explanation"]
+    assert "8 additional day" in r["explanation"]
+    assert "150.0 units" in r["explanation"]
+
