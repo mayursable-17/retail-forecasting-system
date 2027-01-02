@@ -192,3 +192,38 @@ def test_identical_rows_without_txn_id_kept_and_flagged():
     assert report["flagged_rows"] >= 1
 
 
+def test_clean_sales_parses_commas_and_indian_currency_numbers():
+    df_raw = pd.DataFrame([
+        {"Date": "2026-10-01", "Product_ID": "P1", "Quantity": "1,200", "Price": "₹10", "Revenue": "Rs. 12,000"},
+        {"Date": "2026-10-02", "Product_ID": "P2", "Quantity": "5", "Price": "Rs. 25,000", "Revenue": "Rs. 1,25,000"},
+        {"Date": "2026-10-03", "Product_ID": "P3", "Quantity": "-2", "Price": "INR 500/-", "Revenue": "-₹1,000"},
+        {"Date": "2026-10-04", "Product_ID": "P4", "Quantity": "12abc", "Price": "₹10", "Revenue": ""},
+    ])
+    mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity", "unit_price": "Price", "revenue": "Revenue"}
+    cleaner = DataCleaner(mapping)
+    clean_df, report = cleaner.clean_sales_data(df_raw, allow_returns=True)
+
+    assert len(clean_df) == 3
+    by_pid = {r["product_id"]: (r["quantity"], r["unit_price"], r["revenue"]) for _, r in clean_df.iterrows()}
+    assert by_pid["P1"] == (1200.0, 10.0, 12000.0)
+    assert by_pid["P2"] == (5.0, 25000.0, 125000.0)
+    assert by_pid["P3"] == (-2.0, 500.0, -1000.0)
+    assert report["excluded_rows"] == 1
+
+
+def test_clean_inventory_parses_commas_in_numbers():
+    df_raw = pd.DataFrame([
+        {"Product_ID": "P1", "Stock": "1,200", "On_Order": "2,500", "Lead_Time": "7", "MOQ": "1,000", "Case_Pack": "12"},
+    ])
+    mapping = {
+        "product_id": "Product_ID", "stock": "Stock", "on_order": "On_Order",
+        "lead_time": "Lead_Time", "min_order_qty": "MOQ", "case_pack": "Case_Pack"
+    }
+    cleaner = DataCleaner(mapping)
+    clean_df, _ = cleaner.clean_inventory_data(df_raw)
+    assert clean_df.iloc[0]["stock"] == 1200.0
+    assert clean_df.iloc[0]["on_order"] == 2500.0
+    assert clean_df.iloc[0]["min_order_qty"] == 1000.0
+
+
+

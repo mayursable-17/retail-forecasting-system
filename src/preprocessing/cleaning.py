@@ -12,6 +12,52 @@ import pandas as pd
 
 _ISO_DATE_RE = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T\s].*)?$")
 _SLASH_DASH_DATE_RE = re.compile(r"^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?:\s.*)?$")
+_CURRENCY_PREFIX_RE = re.compile(r"^(?:[₹$€£]|(?:rs|inr|re)\.?(?=\s|\d|[+-]))\s*", re.IGNORECASE)
+_CURRENCY_SUFFIX_RE = re.compile(r"\s*(?:/-|[₹$€£]|(?:rs|inr|re)\.?)$", re.IGNORECASE)
+_FORMATTED_NUM_RE = re.compile(r"^[+-]?(?:(?:\d{1,3}(?:,\d{2,3})+)|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+
+
+def _parse_numeric_value(val: Any) -> float:
+    """Parse formatted numbers and Indian currency strings such as '1,200', '₹10', 'Rs. 1,25,000'."""
+    if val is None or isinstance(val, bool):
+        return np.nan
+    if isinstance(val, (int, float, np.integer, np.floating)):
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return np.nan
+
+    # Extract optional leading sign before or after currency prefix (e.g., '-₹10', '₹-10', '-Rs. 100')
+    sign = ""
+    if s[0] in ("+", "-"):
+        sign = s[0]
+        s = s[1:].strip()
+
+    s = _CURRENCY_PREFIX_RE.sub("", s).strip()
+    if not sign and s and s[0] in ("+", "-"):
+        sign = s[0]
+        s = s[1:].strip()
+
+    s = _CURRENCY_SUFFIX_RE.sub("", s).strip()
+    if not s:
+        return np.nan
+
+    candidate = f"{sign}{s}"
+    if candidate.lower() in ("inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
+        return float(candidate)
+    if not _FORMATTED_NUM_RE.match(candidate):
+        return np.nan
+    try:
+        return float(candidate.replace(",", ""))
+    except ValueError:
+        return np.nan
+
+
+def _parse_numeric_series(series: pd.Series) -> pd.Series:
+    """Vector-friendly wrapper that handles mixed formatted/currency numeric series."""
+    if pd.api.types.is_numeric_dtype(series):
+        return pd.to_numeric(series, errors="coerce")
+    return series.map(_parse_numeric_value).astype(float)
 
 
 def _normalize_date_format(date_format: Optional[str]) -> str:
@@ -201,17 +247,17 @@ class DataCleaner:
 
         # 3. Numeric conversions for Quantity, Unit Price, Revenue
         if "quantity" in df.columns:
-            df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+            df["quantity"] = _parse_numeric_series(df["quantity"])
         else:
             df["quantity"] = np.nan
 
         if "unit_price" in df.columns:
-            df["unit_price"] = pd.to_numeric(df["unit_price"], errors="coerce")
+            df["unit_price"] = _parse_numeric_series(df["unit_price"])
         else:
             df["unit_price"] = np.nan
 
         if "revenue" in df.columns:
-            df["revenue"] = pd.to_numeric(df["revenue"], errors="coerce")
+            df["revenue"] = _parse_numeric_series(df["revenue"])
         else:
             df["revenue"] = np.nan
 
@@ -364,9 +410,9 @@ class DataCleaner:
             df["category"] = df["category"].fillna("General").astype(str).str.strip()
             df.loc[df["category"].isin(["nan", "None", "", "null", "N/A"]), "category"] = "General"
 
-        # Numerics (sanitize inf/-inf and NaN)
+        # Numerics (sanitize inf/-inf and NaN, accept commas and currency prefixes)
         def _clean_num(series, fill_val, lower=None):
-            s = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(fill_val)
+            s = _parse_numeric_series(series).replace([np.inf, -np.inf], np.nan).fillna(fill_val)
             if lower is not None:
                 s = s.clip(lower=lower)
             return s
