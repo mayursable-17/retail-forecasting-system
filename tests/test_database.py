@@ -248,3 +248,33 @@ def test_reupload_gap_filled_zeros_do_not_overwrite_existing_sales(in_memory_rep
     by_date_after = {r["sale_date"].date(): (r["quantity_sold"], r["revenue"]) for _, r in saved_after.iterrows()}
     assert by_date_after[date(2026, 10, 2)] == (0.0, 0.0)
 
+
+def test_upsert_products_preserves_existing_fields_when_absent_or_blank(in_memory_repo):
+    repo = in_memory_repo
+    repo.upsert_products(1, [{
+        "product_id": "KEEP-1",
+        "product_name": "Basmati Gold 5kg",
+        "category": "Staples",
+        "unit_price": 450.0,
+        "lead_time_days": 12,
+        "minimum_order_quantity": 24.0,
+        "case_pack_size": 6.0
+    }])
+
+    # Update with only product_id and blank/None name & category
+    repo.upsert_products(1, [{
+        "product_id": "KEEP-1",
+        "product_name": None,
+        "category": "   ",
+        "unit_price": 0.0,
+    }])
+
+    p = repo.get_products_df(1).iloc[0]
+    assert p["product_name"] == "Basmati Gold 5kg"
+    assert p["category"] == "Staples"
+    assert p["unit_price"] == 450.0
+    assert p["lead_time_days"] == 12
+    assert p["minimum_order_quantity"] == 24.0
+    assert p["case_pack_size"] == 6.0
+
+

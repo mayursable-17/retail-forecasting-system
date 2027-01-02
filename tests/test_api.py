@@ -497,3 +497,78 @@ def test_upload_sales_respects_dayfirst_and_date_format_override(client):
     assert dash_mdy["date_bounds"]["min_date"] == "2026-01-02"
     assert dash_mdy["date_bounds"]["max_date"] == "2026-01-02"
 
+
+def test_uploads_preserve_existing_product_metadata(client):
+    client.post("/api/data/clear")
+    client.post("/api/products/add", json={
+        "product_id": "META-1",
+        "product_name": "Organic Toor Dal 1kg",
+        "category": "Pulses",
+        "unit_price": 180.0,
+        "lead_time_days": 14,
+        "minimum_order_quantity": 20.0,
+        "case_pack_size": 10.0,
+        "initial_stock": 50.0
+    })
+
+    # Sales upload with ONLY date, product_id, quantity (no name, category, price, lead time, moq, case pack)
+    sales_csv = b"Date,Product_ID,Quantity\n2026-10-01,META-1,5\n"
+    sales_mapping = {"date": "Date", "product_id": "Product_ID", "quantity": "Quantity"}
+    res_sales = client.post(
+        "/api/upload/process",
+        files={"file": ("sales_min.csv", sales_csv, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(sales_mapping)}
+    )
+    assert res_sales.status_code == 200
+
+    p = [x for x in client.get("/api/products").json() if x["product_id"] == "META-1"][0]
+    assert p["product_name"] == "Organic Toor Dal 1kg"
+    assert p["category"] == "Pulses"
+    assert p["unit_price"] == 180.0
+    assert p["lead_time_days"] == 14
+    assert p["minimum_order_quantity"] == 20.0
+    assert p["case_pack_size"] == 10.0
+
+    # Inventory upload with ONLY product_id and stock (no name, category, lead_time, moq, case_pack)
+    inv_csv = b"Product_ID,Stock\nMETA-1,35\n"
+    inv_mapping = {"product_id": "Product_ID", "stock": "Stock"}
+    res_inv = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_min.csv", inv_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(inv_mapping)}
+    )
+    assert res_inv.status_code == 200
+
+    p2 = [x for x in client.get("/api/products").json() if x["product_id"] == "META-1"][0]
+    assert p2["product_name"] == "Organic Toor Dal 1kg"
+    assert p2["category"] == "Pulses"
+    assert p2["unit_price"] == 180.0
+    assert p2["lead_time_days"] == 14
+    assert p2["minimum_order_quantity"] == 20.0
+    assert p2["case_pack_size"] == 10.0
+
+    snap = [s for s in client.get("/api/inventory/snapshots").json() if s["product_id"] == "META-1"][0]
+    assert snap["on_hand_qty"] == 35.0
+    assert snap["lead_time_days"] == 14
+
+    # Inventory upload with mapped columns that have blank cells for META-1
+    inv_blank_csv = b"Product_ID,Product_Name,Category,Stock,Lead_Time,MOQ,Case_Pack\nMETA-1,,,30,,,\n"
+    inv_full_mapping = {
+        "product_id": "Product_ID", "product_name": "Product_Name", "category": "Category",
+        "stock": "Stock", "lead_time": "Lead_Time", "min_order_qty": "MOQ", "case_pack": "Case_Pack"
+    }
+    res_inv_blank = client.post(
+        "/api/upload/process",
+        files={"file": ("inv_blanks.csv", inv_blank_csv, "text/csv")},
+        data={"dataset_type": "inventory", "allow_returns": "true", "mapping_json": json.dumps(inv_full_mapping)}
+    )
+    assert res_inv_blank.status_code == 200
+
+    p3 = [x for x in client.get("/api/products").json() if x["product_id"] == "META-1"][0]
+    assert p3["product_name"] == "Organic Toor Dal 1kg"
+    assert p3["category"] == "Pulses"
+    assert p3["lead_time_days"] == 14
+    assert p3["minimum_order_quantity"] == 20.0
+    assert p3["case_pack_size"] == 10.0
+
+

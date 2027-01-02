@@ -967,22 +967,40 @@ async def process_upload(
                 )
             df_daily = aggregate_daily_sales(cleaned_df, shop_id=1, fill_gaps_with_zeros=True)
 
+            def _has_raw_val(val) -> bool:
+                if val is None or (isinstance(val, float) and pd.isna(val)):
+                    return False
+                try:
+                    if pd.isna(val):
+                        return False
+                except Exception:
+                    pass
+                return str(val).strip().lower() not in ("", "nan", "none", "null", "n/a")
+
+            pname_src = clean_mapping.get("product_name")
+            cat_src = clean_mapping.get("category")
+
             prods_to_upsert = []
             for pid, pgroup in cleaned_df.groupby("product_id"):
-                pname = pgroup["product_name"].iloc[0] if "product_name" in pgroup else pid
-                cat = pgroup["category"].iloc[0] if "category" in pgroup else "General"
+                prod_payload: Dict[str, Any] = {"product_id": str(pid)}
+
+                if pname_src and pname_src in raw_df.columns:
+                    raw_names = raw_df.loc[pgroup.index, pname_src]
+                    non_blank = [str(v).strip() for v in raw_names if _has_raw_val(v)]
+                    if non_blank:
+                        prod_payload["product_name"] = non_blank[0]
+
+                if cat_src and cat_src in raw_df.columns:
+                    raw_cats = raw_df.loc[pgroup.index, cat_src]
+                    non_blank = [str(v).strip() for v in raw_cats if _has_raw_val(v)]
+                    if non_blank:
+                        prod_payload["category"] = non_blank[0]
+
                 med_price = pgroup["unit_price"].loc[pgroup["unit_price"] > 0].median()
-                if pd.isna(med_price) or med_price <= 0:
-                    med_price = 10.0
-                prods_to_upsert.append({
-                    "product_id": str(pid),
-                    "product_name": str(pname),
-                    "category": str(cat),
-                    "unit_price": float(med_price),
-                    "lead_time_days": 7,
-                    "minimum_order_quantity": 1.0,
-                    "case_pack_size": 1.0
-                })
+                if pd.notna(med_price) and float(med_price) > 0:
+                    prod_payload["unit_price"] = float(med_price)
+
+                prods_to_upsert.append(prod_payload)
             repo.upsert_products(1, prods_to_upsert)
 
             upload_id = repo.create_upload_record(
@@ -1012,27 +1030,54 @@ async def process_upload(
                     status_code=400,
                     detail="No valid inventory rows remained after data cleaning. Please verify your column mappings."
                 )
+
+            def _has_raw_val(val) -> bool:
+                if val is None:
+                    return False
+                try:
+                    if pd.isna(val):
+                        return False
+                except Exception:
+                    pass
+                return str(val).strip().lower() not in ("", "nan", "none", "null", "n/a")
+
+            pname_src = clean_mapping.get("product_name")
+            cat_src = clean_mapping.get("category")
+            lead_src = clean_mapping.get("lead_time")
+            moq_src = clean_mapping.get("min_order_qty")
+            pack_src = clean_mapping.get("case_pack")
+
+            existing_prods_df = repo.get_products_df(1)
+            existing_lead_map = (
+                {str(r["product_id"]): int(r["lead_time_days"]) for _, r in existing_prods_df.iterrows() if pd.notna(r["lead_time_days"])}
+                if not existing_prods_df.empty else {}
+            )
+
             prods_to_upsert = []
             snapshots = []
-            for _, row in cleaned_inv.iterrows():
+            for row_idx, row in cleaned_inv.iterrows():
                 pid = str(row["product_id"]).strip()
-                raw_pname = row.get("product_name")
-                pname = pid if (raw_pname is None or pd.isna(raw_pname) or str(raw_pname).strip().lower() in ("", "nan", "none", "null")) else str(raw_pname).strip()
-                raw_cat = row.get("category")
-                cat = "General" if (raw_cat is None or pd.isna(raw_cat) or str(raw_cat).strip().lower() in ("", "nan", "none", "null")) else str(raw_cat).strip()
-                lead = max(1, int(row.get("lead_time", 7)))
-                moq = max(1.0, float(row.get("min_order_qty", 1.0)))
-                pack = max(1.0, float(row.get("case_pack", 1.0)))
+                raw_row = raw_df.loc[row_idx]
+                prod_payload: Dict[str, Any] = {"product_id": pid}
 
-                prods_to_upsert.append({
-                    "product_id": pid,
-                    "product_name": pname,
-                    "category": cat,
-                    "unit_price": 0.0,
-                    "lead_time_days": lead,
-                    "minimum_order_quantity": moq,
-                    "case_pack_size": pack
-                })
+                if pname_src and pname_src in raw_df.columns and _has_raw_val(raw_row[pname_src]):
+                    prod_payload["product_name"] = str(raw_row[pname_src]).strip()
+                if cat_src and cat_src in raw_df.columns and _has_raw_val(raw_row[cat_src]):
+                    prod_payload["category"] = str(raw_row[cat_src]).strip()
+
+                has_lead = bool(lead_src and lead_src in raw_df.columns and _has_raw_val(raw_row[lead_src]))
+                if has_lead:
+                    lead = max(1, int(row.get("lead_time", 7)))
+                    prod_payload["lead_time_days"] = lead
+                else:
+                    lead = max(1, existing_lead_map.get(pid, 7))
+
+                if moq_src and moq_src in raw_df.columns and _has_raw_val(raw_row[moq_src]):
+                    prod_payload["minimum_order_quantity"] = max(1.0, float(row.get("min_order_qty", 1.0)))
+                if pack_src and pack_src in raw_df.columns and _has_raw_val(raw_row[pack_src]):
+                    prod_payload["case_pack_size"] = max(1.0, float(row.get("case_pack", 1.0)))
+
+                prods_to_upsert.append(prod_payload)
                 snapshots.append({
                     "product_id": pid,
                     "on_hand_qty": float(row.get("stock", 0.0)),
