@@ -454,6 +454,19 @@
                             </button>
                         </div>
 
+                        <div id="date-format-wrap" class="mb-4 flex flex-wrap items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                            <label for="date-format-select" class="font-bold text-slate-700 flex items-center gap-1.5">
+                                <i class="fa-regular fa-calendar text-blue-600"></i> Date Format:
+                            </label>
+                            <select id="date-format-select" class="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <option value="auto" selected>Auto (ISO YYYY-MM-DD, / or - as DD/MM/YYYY)</option>
+                                <option value="dmy">Day-First (DD/MM/YYYY or DD-MM-YYYY)</option>
+                                <option value="mdy">Month-First (MM/DD/YYYY or MM-DD-YYYY)</option>
+                                <option value="iso">ISO Only (YYYY-MM-DD)</option>
+                            </select>
+                            <span class="text-[11px] text-slate-500">Example: 01/02/2026 is read as 1 Feb 2026 by default.</span>
+                        </div>
+
                         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5" id="mapping-fields-grid"></div>
 
                         <div class="mt-6">
@@ -2595,6 +2608,8 @@
             const datasetType = document.querySelector('input[name="upload-type"]:checked')?.value || 'sales';
             const retWrap = document.getElementById('returns-option-wrap');
             if (retWrap) retWrap.classList.toggle('hidden', datasetType !== 'sales');
+            const dfWrap = document.getElementById('date-format-wrap');
+            if (dfWrap) dfWrap.classList.toggle('hidden', datasetType !== 'sales');
             if (lastPreviewData) renderMappingGrid(lastPreviewData);
         }
 
@@ -2727,6 +2742,7 @@
             formData.append('dataset_type', datasetType);
             formData.append('allow_returns', document.getElementById('allow-returns-check').checked);
             formData.append('mapping_json', JSON.stringify(mapping));
+            formData.append('date_format', document.getElementById('date-format-select')?.value || 'auto');
             if (selectedSheet) formData.append('sheet_name', selectedSheet);
 
             const origHtml = btn ? btn.innerHTML : null;

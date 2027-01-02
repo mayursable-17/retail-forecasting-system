@@ -460,3 +460,40 @@ def test_add_product_zero_initial_stock_creates_snapshot(client):
     match = [s for s in snaps if s["product_id"] == "ZERO-STK-1"]
     assert len(match) == 1
     assert match[0]["on_hand_qty"] == 0.0
+
+
+def test_upload_sales_respects_dayfirst_and_date_format_override(client):
+    csv_content = (
+        b"Date,Product_ID,Product_Name,Quantity,Unit_Price,Revenue\n"
+        b"01/02/2026,DATE-SKU-1,Date Item,2,10,20\n"
+    )
+    mapping = {
+        "date": "Date", "product_id": "Product_ID", "product_name": "Product_Name",
+        "quantity": "Quantity", "unit_price": "Unit_Price", "revenue": "Revenue"
+    }
+    res_auto = client.post(
+        "/api/upload/process",
+        files={"file": ("dmy.csv", csv_content, "text/csv")},
+        data={"dataset_type": "sales", "allow_returns": "true", "mapping_json": json.dumps(mapping)}
+    )
+    assert res_auto.status_code == 200
+    dash = client.get("/api/dashboard").json()
+    assert dash["date_bounds"]["min_date"] == "2026-02-01"
+    assert dash["date_bounds"]["max_date"] == "2026-02-01"
+
+    client.post("/api/data/clear")
+    res_mdy = client.post(
+        "/api/upload/process",
+        files={"file": ("mdy.csv", csv_content, "text/csv")},
+        data={
+            "dataset_type": "sales",
+            "allow_returns": "true",
+            "mapping_json": json.dumps(mapping),
+            "date_format": "mdy"
+        }
+    )
+    assert res_mdy.status_code == 200
+    dash_mdy = client.get("/api/dashboard").json()
+    assert dash_mdy["date_bounds"]["min_date"] == "2026-01-02"
+    assert dash_mdy["date_bounds"]["max_date"] == "2026-01-02"
+

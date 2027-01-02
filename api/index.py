@@ -935,7 +935,8 @@ async def process_upload(
     dataset_type: str = Form("sales"),
     allow_returns: bool = Form(True),
     mapping_json: str = Form(...),
-    sheet_name: Optional[str] = Form(None)
+    sheet_name: Optional[str] = Form(None),
+    date_format: str = Form("auto")
 ):
     repo = get_repo(auto_seed=False)
     shop = repo.get_shop(1) or {}
@@ -958,7 +959,7 @@ async def process_upload(
         cleaner = DataCleaner(clean_mapping)
 
         if req_type == "sales":
-            cleaned_df, quality_report = cleaner.clean_sales_data(raw_df, allow_returns=allow_returns)
+            cleaned_df, quality_report = cleaner.clean_sales_data(raw_df, allow_returns=allow_returns, date_format=date_format)
             if cleaned_df.empty:
                 raise HTTPException(
                     status_code=400,
