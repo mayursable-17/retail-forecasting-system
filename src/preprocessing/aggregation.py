@@ -28,7 +28,7 @@ def aggregate_daily_sales(
     if df_clean.empty:
         return pd.DataFrame(columns=[
             "shop_id", "product_id", "product_name", "category", "sale_date",
-            "quantity_sold", "revenue", "avg_selling_price"
+            "quantity_sold", "revenue", "avg_selling_price", "is_gap_filled"
         ])
 
     df = df_clean.copy()
@@ -55,11 +55,12 @@ def aggregate_daily_sales(
         0.0
     )
     grouped["shop_id"] = shop_id
+    grouped["is_gap_filled"] = False
 
     if not fill_gaps_with_zeros:
         return grouped[[
             "shop_id", "product_id", "product_name", "category",
-            "sale_date", "quantity_sold", "revenue", "avg_selling_price"
+            "sale_date", "quantity_sold", "revenue", "avg_selling_price", "is_gap_filled"
         ]].sort_values(by=["sale_date", "product_id"]).reset_index(drop=True)
 
     # Smart gap-filling: for each product, create continuous date range from its FIRST sale date to global max date
@@ -80,10 +81,11 @@ def aggregate_daily_sales(
 
         merged = pd.merge(
             date_df,
-            pgroup[["product_id", "sale_date", "quantity_sold", "revenue", "avg_selling_price"]],
+            pgroup[["product_id", "sale_date", "quantity_sold", "revenue", "avg_selling_price", "is_gap_filled"]],
             on=["product_id", "sale_date"],
             how="left"
         )
+        merged["is_gap_filled"] = merged["is_gap_filled"].isna()
         merged["quantity_sold"] = merged["quantity_sold"].fillna(0.0)
         merged["revenue"] = merged["revenue"].fillna(0.0)
         
@@ -102,6 +104,6 @@ def aggregate_daily_sales(
 
     cols = [
         "shop_id", "product_id", "product_name", "category",
-        "sale_date", "quantity_sold", "revenue", "avg_selling_price"
+        "sale_date", "quantity_sold", "revenue", "avg_selling_price", "is_gap_filled"
     ]
     return res[cols].sort_values(by=["sale_date", "product_id"]).reset_index(drop=True)

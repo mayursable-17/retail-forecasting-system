@@ -269,6 +269,8 @@ class Repository:
             existing_map = {(r.product_id, r.sale_date): r for r in existing_records}
             count = 0
 
+            has_gap_flag = "is_gap_filled" in df_daily.columns
+
             for _, row in df_daily.iterrows():
                 dt = pd.to_datetime(row["sale_date"]).date()
                 pid = str(row["product_id"])
@@ -276,9 +278,12 @@ class Repository:
                 rev_val = pd.to_numeric(row["revenue"], errors="coerce")
                 qty = 0.0 if (pd.isna(qty_val) or qty_val == float("inf") or qty_val == float("-inf")) else max(0.0, float(qty_val))
                 rev = 0.0 if (pd.isna(rev_val) or rev_val == float("inf") or rev_val == float("-inf")) else max(0.0, float(rev_val))
+                is_gap = bool(row["is_gap_filled"]) if has_gap_flag and pd.notna(row["is_gap_filled"]) else False
                 key = (pid, dt)
 
                 if key in existing_map:
+                    if is_gap:
+                        continue
                     rec = existing_map[key]
                     rec.quantity_sold = qty
                     rec.revenue = rev
