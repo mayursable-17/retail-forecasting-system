@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from fastapi import FastAPI, Request, UploadFile, File, Form, Query, HTTPException, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.config import (
     DEFAULT_CURRENCY, DEFAULT_CURRENCY_CODE, ALLOWED_HORIZONS,
@@ -612,15 +612,32 @@ def add_product(data: ProductAdd):
     return {"success": True}
 
 
+class InventorySnapshotItem(BaseModel):
+    product_id: str = Field(..., min_length=1, max_length=100)
+    on_hand_qty: float = Field(0.0, ge=0.0, allow_inf_nan=False)
+    on_order_qty: float = Field(0.0, ge=0.0, allow_inf_nan=False)
+    backorders: float = Field(0.0, ge=0.0, allow_inf_nan=False)
+    lead_time_days: int = Field(7, ge=1, le=365)
+
+    @field_validator("product_id")
+    @classmethod
+    def product_id_not_blank(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("product_id cannot be blank")
+        return cleaned
+
+
 class InventorySnapshotUpdate(BaseModel):
-    snapshots: List[Dict[str, Any]]
+    snapshots: List[InventorySnapshotItem]
 
 
 @app.post("/api/inventory/snapshot")
 def save_inventory_snapshot(data: InventorySnapshotUpdate):
     repo = get_repo()
-    repo.save_inventory_snapshot(1, data.snapshots)
-    return {"saved": len(data.snapshots)}
+    payload = [item.model_dump() for item in data.snapshots]
+    repo.save_inventory_snapshot(1, payload)
+    return {"saved": len(payload)}
 
 
 @app.get("/api/inventory/snapshots")

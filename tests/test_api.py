@@ -573,3 +573,17 @@ def test_uploads_preserve_existing_product_metadata(client):
     assert p3["case_pack_size"] == 10.0
 
 
+def test_inventory_snapshot_validation_returns_422(client):
+    invalid_payloads = [
+        {"snapshots": [{}]},  # missing product_id
+        {"snapshots": [{"product_id": "   ", "on_hand_qty": 10}]},  # blank product_id
+        {"snapshots": [{"product_id": "P1", "on_hand_qty": -5}]},  # negative stock
+        {"snapshots": [{"product_id": "P1", "on_order_qty": "abc"}]},  # invalid number
+        {"snapshots": [{"product_id": "P1", "lead_time_days": 0}]},  # invalid lead time
+    ]
+    for payload in invalid_payloads:
+        res = client.post("/api/inventory/snapshot", json=payload)
+        assert res.status_code == 422, f"Expected 422 for {payload}, got {res.status_code}"
+
+
+
